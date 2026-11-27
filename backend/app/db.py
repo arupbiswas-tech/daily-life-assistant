@@ -1,4 +1,4 @@
-"""SQLite storage for tasks (structured data the agent reads and writes)."""
+"""SQLite storage for tasks and the list of uploaded documents."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -14,6 +14,16 @@ CREATE TABLE IF NOT EXISTS tasks (
     due_date   TEXT,               -- YYYY-MM-DD or NULL
     done       INTEGER NOT NULL DEFAULT 0,
     created_at TEXT    NOT NULL
+);
+
+-- One row per uploaded file; its text chunks live in Chroma
+CREATE TABLE IF NOT EXISTS documents (
+    id          TEXT    PRIMARY KEY,
+    filename    TEXT    NOT NULL,
+    pages       INTEGER NOT NULL,
+    chunks      INTEGER NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    uploaded_at TEXT    NOT NULL
 );
 """
 
@@ -71,6 +81,32 @@ def set_task_done(task_id: int, done: bool = True) -> dict:
     with connect() as conn:
         conn.execute("UPDATE tasks SET done = ? WHERE id = ?", (int(done), task_id))
         return get_task(task_id, conn)
+
+
+def add_document(doc: dict) -> None:
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO documents (id, filename, pages, chunks, size_bytes, uploaded_at)"
+            " VALUES (:id, :filename, :pages, :chunks, :size_bytes, :uploaded_at)",
+            doc,
+        )
+
+
+def list_documents() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM documents ORDER BY uploaded_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def find_documents_by_filename(filename: str) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM documents WHERE filename = ?", (filename,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_document(doc_id: str) -> bool:
+    with connect() as conn:
+        return conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,)).rowcount > 0
 
 
 def _to_dict(row: sqlite3.Row) -> dict:

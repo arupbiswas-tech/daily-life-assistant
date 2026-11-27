@@ -23,6 +23,21 @@ export interface Task {
   created_at: string
 }
 
+export interface DocumentInfo {
+  id: string
+  filename: string
+  pages: number
+  chunks: number
+  size_bytes: number
+  uploaded_at: string
+}
+
+/** A document passage the agent retrieved; `cite_as` is how the answer cites it. */
+export interface Source {
+  cite_as: string
+  text: string
+}
+
 export interface Note {
   id: string
   text: string
@@ -45,7 +60,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export type StreamEvent =
   | { type: 'token'; text: string }
   | { type: 'tool_start'; id: string; name: string; args: Record<string, unknown> }
-  | { type: 'tool_end'; id: string; name: string; result: string }
+  | { type: 'tool_end'; id: string; name: string; result: string; sources: Source[] }
   | { type: 'done'; thread_id: string; reply: string }
   | { type: 'error'; message: string }
 
@@ -100,4 +115,20 @@ export const api = {
   tasks: () => request<Task[]>('/tasks'),
   toggleTask: (id: number) => request<Task>(`/tasks/${id}/toggle`, { method: 'POST' }),
   notes: () => request<Note[]>('/notes'),
+  documents: () => request<DocumentInfo[]>('/documents'),
+  deleteDocument: async (id: string) => {
+    const res = await fetch(`/api/documents/${id}`, { method: 'DELETE' })
+    if (!res.ok) throw new Error(`Delete failed (${res.status})`)
+  },
+  uploadDocument: async (file: File): Promise<DocumentInfo> => {
+    const form = new FormData()
+    form.append('file', file)
+    // No Content-Type header: the browser sets the multipart boundary itself
+    const res = await fetch('/api/documents', { method: 'POST', body: form })
+    if (!res.ok) {
+      const body = await res.json().catch(() => null)
+      throw new Error(body?.detail ?? `Upload failed (${res.status})`)
+    }
+    return res.json()
+  },
 }

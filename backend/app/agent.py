@@ -12,6 +12,7 @@ from langchain_core.messages import ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from . import db
 from .config import get_settings
 from .tools import ALL_TOOLS
 
@@ -23,11 +24,18 @@ Current date and time: {now} ({timezone}).
 Calendar for the next 7 days (use it to turn weekday names into dates; don't calculate):
 {week}
 
+{documents_section}
+
 How to work:
 - Use your tools for tasks, notes and weather instead of guessing.
 - Convert relative dates ("tomorrow", "on Monday") to YYYY-MM-DD with the calendar above.
 - When the user shares a fact worth remembering, save it with save_note.
 - When the user asks about something they told you before, call search_notes first.
+- If a question could relate to any uploaded document, call search_documents BEFORE answering,
+  even if you think you know the general answer: the user wants what THEIR document says.
+  Answer from what it returns, and cite each fact inline with square brackets, exactly
+  as [cite_as], e.g. [warranty.pdf, p. 2]. If the first search finds nothing useful, try one
+  different wording at most, then say the documents don't cover it.
 - Keep answers short and clear. Use bullet lists for several items.
 - If a tool returns an error, explain the problem simply and suggest what to do."""
 
@@ -47,6 +55,17 @@ def personal_prompt(request: ModelRequest) -> str:
         timezone=s.user_timezone,
         city_line=city_line,
         week=week_calendar(now.date()),
+        documents_section=documents_section(),
+    )
+
+
+def documents_section() -> str:
+    """Tell the model which documents exist, so it knows when searching them is worthwhile."""
+    names = [d["filename"] for d in db.list_documents()]
+    if not names:
+        return "The user has not uploaded any documents yet."
+    return "The user's uploaded documents (search them with search_documents):\n" + "\n".join(
+        f"- {name}" for name in names
     )
 
 

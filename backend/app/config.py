@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     chroma_host: str = "chroma"
     chroma_port: int = 8000
     chroma_collection: str = "notes"
+    chroma_documents_collection: str = "documents"
+
+    # Uploaded documents (RAG)
+    max_upload_mb: int = 10
+    chunk_size: int = 800  # characters; the embedding model reads ~256 tokens
+    chunk_overlap: int = 120
+    min_relevance: float = 0.2  # cosine similarity; below this a match is usually unrelated
 
     # Where SQLite files (tasks + conversation memory) are stored
     data_dir: Path = Path("/data")

@@ -16,14 +16,20 @@ from .config import get_settings
 
 
 @lru_cache
-def get_collection() -> Collection:
+def chroma_collection(name: str) -> Collection:
+    """A Chroma collection using local embeddings and cosine similarity."""
     settings = get_settings()
     client = chromadb.HttpClient(host=settings.chroma_host, port=settings.chroma_port)
     return client.get_or_create_collection(
-        name=settings.chroma_collection,
+        name=name,
         embedding_function=DefaultEmbeddingFunction(),
         metadata={"hnsw:space": "cosine"},
     )
+
+
+def get_collection() -> Collection:
+    """The collection that holds the user's notes."""
+    return chroma_collection(get_settings().chroma_collection)
 
 
 def save_note(text: str) -> dict:

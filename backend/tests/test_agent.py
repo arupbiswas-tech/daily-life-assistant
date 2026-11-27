@@ -8,6 +8,7 @@ import tempfile
 
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["CHROMA_COLLECTION"] = "test_notes"
+os.environ["CHROMA_DOCUMENTS_COLLECTION"] = "test_documents"
 os.environ.setdefault("CHROMA_HOST", "chroma")
 
 import json
@@ -21,9 +22,51 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import PrivateAttr
 
-from app import main, memory
+from app import documents, main, memory
 from app.agent import build_agent
 from app.config import get_settings
+
+
+def make_pdf(pages: list[str]) -> bytes:
+    """Build a small, valid text PDF (one string per page) without extra dependencies."""
+
+    def escape(line: str) -> str:
+        return line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    page_ids = [4 + 2 * i for i in range(len(pages))]
+    objects = {
+        1: "<< /Type /Catalog /Pages 2 0 R >>",
+        2: f"<< /Type /Pages /Kids [{' '.join(f'{p} 0 R' for p in page_ids)}] "
+        f"/Count {len(pages)} >>",
+        3: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    }
+    for page_id, text in zip(page_ids, pages, strict=True):
+        lines = " ".join(f"({escape(line)}) Tj T*" for line in text.split("\n"))
+        stream = f"BT /F1 11 Tf 14 TL 50 750 Td {lines} ET"
+        objects[page_id] = (
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {page_id + 1} 0 R >>"
+        )
+        objects[page_id + 1] = f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"
+
+    out, offsets = b"%PDF-1.4\n", {}
+    for number in sorted(objects):
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n{objects[number]}\nendobj\n".encode()
+    xref_at, size = len(out), max(objects) + 1
+    out += f"xref\n0 {size}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{offsets[n]:010d} 00000 n \n" for n in range(1, size)).encode()
+    out += f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n".encode()
+    return out
+
+
+WARRANTY_PDF = make_pdf(
+    [
+        "Nimbus NX-14 laptop - user guide.\nKeep this booklet with your receipt.",
+        "Warranty period: 2 years from the date of purchase.\n"
+        "The battery is covered for 12 months.",
+    ]
+)
 
 
 class ScriptedModel(BaseChatModel):
@@ -91,6 +134,9 @@ SCRIPT = [
         tool_calls=[{"name": "list_tasks", "args": {}, "id": "c6"}],
     ),
     AIMessage(content="You have one task: Pay electricity bill."),
+    # Turn 7 (streamed): answer from an uploaded document, with a citation
+    call("search_documents", {"query": "how long is the laptop warranty"}, "c7"),
+    AIMessage(content="Your laptop has a 2-year warranty [warranty.pdf, p. 2]."),
 ]
 
 
@@ -100,12 +146,13 @@ def client():
     main.get_agent = lambda: agent
     with TestClient(main.app) as c:
         yield c
-    # Clean up: drop the test collection from Chroma
-    memory.get_collection.cache_clear()
+    # Clean up: drop the test collections from Chroma
+    memory.chroma_collection.cache_clear()
     settings = get_settings()
-    chromadb.HttpClient(host=settings.chroma_host, port=settings.chroma_port).delete_collection(
-        settings.chroma_collection
-    )
+    chroma = chromadb.HttpClient(host=settings.chroma_host, port=settings.chroma_port)
+    for name in (settings.chroma_collection, settings.chroma_documents_collection):
+        if name in [c.name for c in chroma.list_collections()]:
+            chroma.delete_collection(name)
 
 
 def chat(client, message, thread_id="t1"):
@@ -190,10 +237,75 @@ def test_stream_sends_tools_then_tokens_then_done(client):
     assert done["thread_id"] == "t1"
 
 
+def upload(client, filename: str, data: bytes):
+    return client.post("/api/documents", files={"file": (filename, data)})
+
+
+def test_upload_pdf_splits_pages_and_finds_the_right_one(client):
+    res = upload(client, "warranty.pdf", WARRANTY_PDF)
+    assert res.status_code == 201, res.text
+    doc = res.json()
+    assert doc["filename"] == "warranty.pdf"
+    assert doc["pages"] == 2
+    assert doc["chunks"] == 2
+
+    results = documents.search("how many years of warranty coverage do I get")
+    assert results[0]["cite_as"] == "warranty.pdf, p. 2"
+    assert "2 years" in results[0]["text"]
+
+
+def test_text_files_are_cited_without_page_numbers(client):
+    res = upload(client, "wifi.md", b"# Home network\nThe guest Wi-Fi is called Nimbus-Guest.")
+    assert res.status_code == 201
+    hit = documents.search("guest wifi network name")[0]
+    assert hit["cite_as"] == "wifi.md"
+
+
+def test_reupload_replaces_the_old_version(client):
+    first = upload(client, "wifi.md", b"The guest Wi-Fi is called Old-Name.").json()
+    second = upload(client, "wifi.md", b"The guest Wi-Fi is called New-Name.").json()
+    names = [d["filename"] for d in client.get("/api/documents").json()]
+    assert names.count("wifi.md") == 1
+    assert first["id"] != second["id"]
+    texts = [r["text"] for r in documents.search("guest wifi name") if r["filename"] == "wifi.md"]
+    assert texts == ["The guest Wi-Fi is called New-Name."]
+
+
+@pytest.mark.parametrize(
+    ("filename", "data", "message"),
+    [
+        ("virus.exe", b"MZ...", "Unsupported file type"),
+        ("empty.txt", b"   \n  ", "No text found"),
+        ("broken.pdf", b"not really a pdf", "Could not read this PDF"),
+    ],
+)
+def test_bad_uploads_get_a_clear_error(client, filename, data, message):
+    res = upload(client, filename, data)
+    assert res.status_code == 400
+    assert message in res.json()["detail"]
+
+
+def test_stream_includes_sources_for_document_answers(client):
+    events = stream_events(client, "How long is my laptop warranty?")
+    end = next(e for e in events if e["type"] == "tool_end")
+    assert end["name"] == "search_documents"
+    assert end["sources"][0]["cite_as"] == "warranty.pdf, p. 2"
+    assert "[warranty.pdf, p. 2]" in events[-1]["reply"]
+
+
+def test_delete_document_removes_its_chunks(client):
+    doc_id = next(
+        d["id"] for d in client.get("/api/documents").json() if d["filename"] == "wifi.md"
+    )
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+    assert all(r["filename"] != "wifi.md" for r in documents.search("guest wifi name"))
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 404
+
+
 def test_conversation_memory_kept_per_thread(client):
     state = main.get_agent().get_state({"configurable": {"thread_id": "t1"}})
     human_turns = [m for m in state.values["messages"] if m.type == "human"]
-    assert len(human_turns) == 6
+    assert len(human_turns) == 7
 
 
 def test_week_calendar_maps_weekdays_to_dates():

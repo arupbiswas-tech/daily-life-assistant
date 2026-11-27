@@ -6,13 +6,13 @@ import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
 
-from . import db, memory
+from . import db, documents, memory
 from .agent import get_agent
 from .config import get_settings
 
@@ -161,6 +161,28 @@ def get_notes() -> list[dict]:
         raise HTTPException(status_code=503, detail=f"Chroma unavailable: {exc}") from exc
 
 
+@app.get("/api/documents")
+def get_documents() -> list[dict]:
+    return db.list_documents()
+
+
+@app.post("/api/documents", status_code=201)
+def upload_document(file: UploadFile) -> dict:
+    """Upload a PDF, TXT or MD file; it is split, embedded and stored in Chroma."""
+    limit = settings.max_upload_mb * 1024 * 1024
+    data = file.file.read(limit + 1)  # read one byte past the limit to detect big files
+    try:
+        return documents.ingest(file.filename or "document", data)
+    except documents.DocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/documents/{doc_id}", status_code=204)
+def remove_document(doc_id: str) -> None:
+    if not documents.delete(doc_id):
+        raise HTTPException(status_code=404, detail="Document not found")
+
+
 def _token_text(chunk, metadata: dict) -> str:
     """Text of an LLM token from the agent's model node ('' for anything else)."""
     if isinstance(chunk, AIMessageChunk) and metadata.get("langgraph_node") == "model":
@@ -186,7 +208,23 @@ def _tool_events(update: dict) -> Iterator[dict]:
                     "id": msg.tool_call_id,
                     "name": msg.name or "",
                     "result": _short(msg.content),
+                    "sources": _sources(msg),
                 }
+
+
+def _sources(msg: ToolMessage) -> list[dict]:
+    """Document passages a search_documents call found, for the UI's 'Sources' list."""
+    if msg.name != "search_documents" or not isinstance(msg.content, str):
+        return []
+    try:
+        results = json.loads(msg.content)
+    except json.JSONDecodeError:  # e.g. "No documents uploaded yet"
+        return []
+    return [
+        {"cite_as": r["cite_as"], "text": r["text"][:400]}
+        for r in results
+        if isinstance(r, dict) and "cite_as" in r
+    ]
 
 
 def _sse(type: str, **payload) -> str:

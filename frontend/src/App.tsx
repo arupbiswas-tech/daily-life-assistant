@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent } from 'react'
+import type { DragEvent, FormEvent, KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api } from './api'
-import type { Note, StreamEvent, Task, ToolStep } from './api'
+import type { DocumentInfo, Note, Source, StreamEvent, Task, ToolStep } from './api'
+import { DocumentsPanel } from './components/DocumentsPanel'
+import { Sources } from './components/Sources'
 
 interface Message {
   role: 'user' | 'assistant' | 'error'
   text: string
   steps?: ToolStep[]
+  sources?: Source[]
   streaming?: boolean
 }
 
@@ -18,11 +21,15 @@ const THREAD_KEY = 'assistant.thread_id'
 const newThreadId = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
 
+// Some models cite with CJK brackets, 【file.pdf, p. 2】; show them as [file.pdf, p. 2]
+const normalizeCitations = (text: string) => text.replaceAll('【', '[').replaceAll('】', ']')
+
 const SUGGESTIONS = [
   "Add 'pay electricity bill' to my tasks for Friday",
   "What's on my list today?",
   'Remember: the spare house key is with the neighbour in 4B',
   'Will it rain tomorrow? Should I carry an umbrella?',
+  'Which documents have I uploaded, and what are they about?',
 ]
 
 export default function App() {
@@ -32,13 +39,51 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [tasks, setTasks] = useState<Task[]>([])
   const [notes, setNotes] = useState<Note[]>([])
+  const [docs, setDocs] = useState<DocumentInfo[]>([])
+  const [uploading, setUploading] = useState<string | null>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   const refreshSidebar = useCallback(() => {
     api.tasks().then(setTasks).catch(() => {})
     api.notes().then(setNotes).catch(() => {})
+    api.documents().then(setDocs).catch(() => {})
   }, [])
+
+  async function uploadFiles(files: File[]) {
+    setUploadError(null)
+    for (const file of files) {
+      setUploading(file.name)
+      try {
+        await api.uploadDocument(file)
+      } catch (err) {
+        setUploadError(`${file.name}: ${(err as Error).message}`)
+      }
+    }
+    setUploading(null)
+    refreshSidebar()
+  }
+
+  async function deleteDocument(doc: DocumentInfo) {
+    if (!confirm(`Delete "${doc.filename}"? The assistant will no longer be able to search it.`))
+      return
+    await api.deleteDocument(doc.id).catch((err) => setUploadError((err as Error).message))
+    refreshSidebar()
+  }
+
+  // Drag & drop files anywhere on the chat to upload them
+  function onDragOver(e: DragEvent) {
+    if (!e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+    setDragging(true)
+  }
+  function onDrop(e: DragEvent) {
+    e.preventDefault()
+    setDragging(false)
+    if (e.dataTransfer.files.length) uploadFiles([...e.dataTransfer.files])
+  }
 
   // Effects must return nothing (or a cleanup function), so use braces here.
   useEffect(() => {
@@ -75,6 +120,7 @@ export default function App() {
           steps: m.steps?.map((s) =>
             s.id === event.id ? { ...s, result: event.result, running: false } : s,
           ),
+          sources: [...(m.sources ?? []), ...(event.sources ?? [])],
         }))
         refreshSidebar() // tasks and notes appear as soon as a tool changes them
         break
@@ -155,7 +201,16 @@ export default function App() {
 
   return (
     <div className="layout">
-      <main className="chat">
+      <main
+        className={`chat${dragging ? ' dragging' : ''}`}
+        onDragOver={onDragOver}
+        onDragLeave={(e) => {
+          // Ignore leave events fired when moving between child elements
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+        }}
+        onDrop={onDrop}
+      >
+        {dragging && <div className="drop-hint">Drop PDF, TXT or MD files to upload</div>}
         <header className="chat-header">
           <h1>Daily Life Assistant</h1>
           <button className="ghost" onClick={newChat} disabled={busy}>
@@ -166,7 +221,10 @@ export default function App() {
         <div className="messages">
           {messages.length === 0 && (
             <div className="empty">
-              <p>Ask me to manage tasks, remember things, or check the weather.</p>
+              <p>
+                Ask me to manage tasks, remember things, check the weather, or answer questions
+                about your documents.
+              </p>
               <div className="suggestions">
                 {SUGGESTIONS.map((s) => (
                   <button key={s} onClick={() => send(s)}>
@@ -217,9 +275,12 @@ export default function App() {
                 </div>
               ) : (
                 <div className={`bubble markdown${m.streaming ? ' streaming' : ''}`}>
-                  <Markdown remarkPlugins={[remarkGfm]}>{m.text || '(no reply)'}</Markdown>
+                  <Markdown remarkPlugins={[remarkGfm]}>
+                    {normalizeCitations(m.text) || '(no reply)'}
+                  </Markdown>
                 </div>
               )}
+              {!m.streaming && m.sources && <Sources sources={m.sources} reply={m.text} />}
             </div>
           ))}
           <div ref={bottomRef} />
@@ -247,6 +308,14 @@ export default function App() {
       </main>
 
       <aside className="sidebar">
+        <DocumentsPanel
+          documents={docs}
+          uploading={uploading}
+          error={uploadError}
+          onUpload={uploadFiles}
+          onDelete={deleteDocument}
+        />
+
         <section>
           <h2>Tasks</h2>
           {openTasks.length === 0 && <p className="muted">Nothing to do. Nice!</p>}

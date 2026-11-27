@@ -76,6 +76,51 @@ button, textarea { font: inherit; color: inherit; }
 .msg.error .bubble { color: var(--error); border-color: var(--error); }
 .bubble.thinking { color: var(--muted); font-style: italic; }
 
+/* Document sources under an answer */
+.sources { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.sources-label {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+}
+.source summary { cursor: pointer; color: var(--accent); }
+.source blockquote {
+  margin: 4px 0 6px; padding: 6px 10px; border-left: 3px solid var(--accent);
+  background: var(--code-bg); border-radius: 0 6px 6px 0; white-space: pre-wrap;
+  color: var(--text);
+}
+
+/* Drag & drop upload */
+.chat { position: relative; }
+.chat.dragging::after {
+  content: ''; position: absolute; inset: 8px; border: 2px dashed var(--accent);
+  border-radius: 14px; background: color-mix(in srgb, var(--accent) 8%, transparent);
+  pointer-events: none;
+}
+.drop-hint {
+  position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); z-index: 1;
+  background: var(--panel); border: 1px solid var(--accent); color: var(--accent);
+  padding: 10px 16px; border-radius: 10px; font-weight: 600; pointer-events: none;
+}
+
+/* Documents panel */
+.section-head { display: flex; align-items: center; justify-content: space-between; }
+.section-head h2 { margin: 8px 0; }
+button.small { padding: 3px 10px; font-size: 13px; }
+.documents li {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px;
+}
+.documents li:hover { background: var(--accent-soft); }
+.doc-name {
+  flex: 1; min-width: 0; font-size: 14px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+button.icon {
+  background: none; border: none; cursor: pointer; color: var(--muted);
+  font-size: 18px; line-height: 1; padding: 0 4px; border-radius: 4px;
+}
+button.icon:hover { color: var(--error); }
+.uploading { margin: 4px 0; }
+.upload-error { color: var(--error); font-size: 13px; margin: 4px 0; }
+
 /* Live tool steps while a reply streams */
 .live-steps {
   list-style: none; margin: 0; padding: 0;

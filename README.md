@@ -8,16 +8,22 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A personal AI agent for everyday life. Chat in plain language and it manages your to-dos, remembers facts for you, and checks the weather. It decides on its own which tools to call, and can combine several tools in one answer.
+A personal AI agent for everyday life. Chat in plain language and it manages your to-dos, remembers facts for you, checks the weather, and answers questions about your own documents (warranties, rental agreements, manuals) with page-level citations. It decides on its own which tools to call, and can combine several tools in one answer.
 
 ![Daily Life Assistant answering a multi-part question with three tools](docs/screenshot.png)
 
 > *"I'm travelling to London on Monday. Where did I keep my passport, what's due before I leave, and will it rain there?"*
 > The agent calls **search_notes**, **list_tasks** and **get_weather**, then combines the results into one answer.
 
+![Answering from an uploaded warranty PDF, with cited pages and the source passage expanded](docs/screenshot-documents.png)
+
+> *"My washing machine is 3 years old and the motor failed. What will I have to pay for?"*
+> The agent searches the uploaded warranty PDF and cites the exact pages. Click a source to see the passage it used.
+
 ## Features
 
 - **Tool-using agent:** a LangGraph agent loop on Groq (`openai/gpt-oss-120b`) that plans, calls tools and recovers from tool errors
+- **Chat with your documents (RAG):** upload PDF, TXT or MD files (button or drag & drop). They are split per page, embedded locally and stored in **Chroma**. Answers cite `[file.pdf, p. 2]`, and a **Sources** list shows the exact passages used
 - **Live streaming:** replies stream token by token over Server-Sent Events, with tool calls shown live as they run (spinner, then a checkmark), and a Stop button
 - **To-do list:** add, list and complete tasks; dates like "Friday" or "tomorrow" are converted to real dates
 - **Semantic memory:** notes are stored in the **Chroma** vector database and found by meaning ("bicycle lock" finds "bike lock code")
@@ -36,7 +42,10 @@ flowchart LR
     AG <--> LLM["Groq LLM<br/>gpt-oss-120b"]
     AG --> T1["Tasks tools"] --> SQL[("SQLite<br/>tasks + chat memory")]
     AG --> T2["Notes tools"] --> VDB[("Chroma<br/>vector DB")]
+    AG --> T4["Document search"] --> VDB
     AG --> T3["Weather tool"] --> OM["Open-Meteo API"]
+    FE -- "upload PDF" --> BE
+    BE -- "extract → chunk → embed" --> VDB
 ```
 
 | Layer | Tech |
@@ -44,7 +53,8 @@ flowchart LR
 | LLM | Groq (`openai/gpt-oss-120b`, configurable) |
 | Agent | LangChain 1.x `create_agent` + LangGraph, with middleware for a dynamic prompt and tool-error handling |
 | Backend | FastAPI, Python 3.13, **uv** for dependencies |
-| Memory | LangGraph `SqliteSaver` checkpointer (chat), SQLite (tasks), **Chroma** + local `all-MiniLM-L6-v2` embeddings (notes) |
+| Memory | LangGraph `SqliteSaver` checkpointer (chat), SQLite (tasks, document list), **Chroma** + local `all-MiniLM-L6-v2` embeddings (notes and document chunks) |
+| RAG | `pypdf` text extraction, `RecursiveCharacterTextSplitter` (800 chars, 120 overlap), page-level metadata, relevance cutoff |
 | Frontend | React 19, Vite, TypeScript, react-markdown |
 | Infra | Docker Compose (3 services), nginx, GitHub Actions CI |
 
@@ -61,7 +71,7 @@ docker compose up -d --build
 
 Open **http://localhost:3000**. API docs are at http://localhost:8001/docs.
 
-The first note you save downloads the embedding model (~80 MB) once. It is then cached in a Docker volume.
+The first note or document you add downloads the embedding model (~80 MB) once. It is then cached in a Docker volume.
 
 ### Things to try
 
@@ -71,10 +81,19 @@ The first note you save downloads the embedding model (~80 MB) once. It is then 
 - "What was the number for the car garage?"
 - "Will it rain tomorrow? Should I carry an umbrella?"
 
+**Documents:** upload the fictional samples in [`docs/sample-documents/`](docs/sample-documents/) (a washing-machine warranty and a flat rental agreement), then ask:
+
+- "My washing machine is 3 years old and the motor failed. What do I pay for?"
+- "If I move out of my flat, how much notice do I give and when do I get my deposit back?"
+- "What does my rental agreement say about pets?" (it says nothing, and the agent tells you so)
+
 ## Engineering highlights
 
 Problems found and solved while building this:
 
+- **RAG that searches when it should, and only then.** At first the agent answered "how much notice do I give for my flat?" from general knowledge, even though the rental agreement had been uploaded, because it didn't know the file existed. The system prompt now lists the uploaded documents on every call, so the agent searches them first. Another question made it search four times in a row; the prompt now allows at most one retry with different wording before saying the document doesn't cover it.
+- **Retrieval quality.** Every chunk keeps its file name and page number, and each result carries a ready-made citation label (`cite_as`), so the model doesn't have to build one. Results below a measured relevance cutoff (0.2 cosine similarity) are dropped, while the best match is always kept. Re-uploading a file replaces the old version instead of duplicating its chunks.
+- **Citations that survive real model output.** gpt-oss sometimes cites as `【file.pdf, p. 2】` or `[ file‑name.pdf, p. 2 ]`, with non-breaking hyphens (U+2011) and narrow spaces. The UI normalizes Unicode, dashes and spacing before matching citations, so the Sources list still finds them.
 - **Streaming an agent, not just an LLM.** `POST /api/chat/stream` combines two LangGraph stream modes: `messages` gives the LLM's tokens and `updates` gives each finished tool call. Together they become `token` / `tool_start` / `tool_end` / `done` events. Text the model writes *before* a tool call is a preamble, so it is dropped from the final reply. The browser reads the stream with `fetch` (EventSource only supports GET), and nginx buffering is turned off for that route. The test suite includes a fake LLM that streams like a real provider, so the event order is checked in CI.
 - **Reliable dates.** The model once treated "Monday" as tomorrow. LLMs are weak at weekday arithmetic, so the system prompt is rebuilt on every call with a 7-day calendar (via LangChain `dynamic_prompt` middleware), and a unit test covers it.
 - **Tools that can't break the conversation.** Groq rejects empty tool results, and LangChain treats a returned list as message content blocks. Every tool now returns a non-empty JSON string, with a regression test.
@@ -91,16 +110,18 @@ Problems found and solved while building this:
 │   ├── Dockerfile              # uv-based image
 │   ├── pyproject.toml, uv.lock
 │   ├── app/
-│   │   ├── main.py             # FastAPI routes: /api/chat(/stream), /api/tasks, /api/notes
+│   │   ├── main.py             # FastAPI routes: chat (+ stream), tasks, notes, documents
 │   │   ├── agent.py            # agent, dynamic prompt, error middleware, memory
+│   │   ├── documents.py        # RAG: extract, chunk, embed, search, delete
 │   │   ├── config.py           # settings from environment variables
-│   │   ├── db.py               # SQLite tasks
-│   │   ├── memory.py           # Chroma notes (vector search)
-│   │   └── tools/              # tasks, notes, weather
-│   └── tests/test_agent.py     # end-to-end tests with a fake LLM
+│   │   ├── db.py               # SQLite tasks + document list
+│   │   ├── memory.py           # Chroma collections, notes
+│   │   └── tools/              # tasks, notes, documents, weather
+│   └── tests/test_agent.py     # end-to-end tests with a fake LLM (builds its own test PDF)
+├── docs/sample-documents/      # fictional PDFs to try document Q&A
 └── frontend/
     ├── Dockerfile, nginx.conf  # Vite build served by nginx, /api proxied
-    └── src/                    # App.tsx (chat + sidebar), api.ts (typed client)
+    └── src/                    # App.tsx, api.ts (typed client), components/ (Sources, DocumentsPanel)
 ```
 
 ## Development
@@ -134,7 +155,8 @@ curl -H "Authorization: Bearer $GROQ_API_KEY" https://api.groq.com/openai/v1/mod
 ## Roadmap
 
 - [x] Stream replies token by token (Server-Sent Events)
-- [ ] Chat with your documents: PDF upload to Chroma, with citations
+- [x] Chat with your documents: PDF upload to Chroma, with citations
+- [ ] OCR for scanned PDFs
 - [ ] Ask for confirmation before destructive actions (LangGraph `interrupt`)
 - [ ] Voice input with Groq Whisper
 - [ ] Daily morning briefing (tasks + weather + news)
