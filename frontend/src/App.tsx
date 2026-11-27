@@ -3,7 +3,17 @@ import type { DragEvent, FormEvent, KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api } from './api'
-import type { DocumentInfo, Note, Source, StreamEvent, Task, ToolStep } from './api'
+import type {
+  ConfirmAction,
+  DocumentInfo,
+  Note,
+  Source,
+  StreamEvent,
+  Task,
+  ToolStep,
+} from './api'
+import { ConfirmCard } from './components/ConfirmCard'
+import type { ConfirmStatus } from './components/ConfirmCard'
 import { DocumentsPanel } from './components/DocumentsPanel'
 import { Sources } from './components/Sources'
 
@@ -12,6 +22,7 @@ interface Message {
   text: string
   steps?: ToolStep[]
   sources?: Source[]
+  confirm?: { actions: ConfirmAction[]; status: ConfirmStatus }
   streaming?: boolean
 }
 
@@ -124,6 +135,16 @@ export default function App() {
         }))
         refreshSidebar() // tasks and notes appear as soon as a tool changes them
         break
+      case 'confirm':
+        // The run paused: these tool calls wait for the user's decision
+        updateReply((m) => ({
+          ...m,
+          confirm: { actions: event.actions, status: 'pending' },
+          steps: m.steps?.map((s) =>
+            s.running ? { ...s, running: false, result: 'Waiting for your confirmation' } : s,
+          ),
+        }))
+        break
       case 'done':
         updateReply((m) => ({ ...m, text: event.reply || m.text, streaming: false }))
         break
@@ -145,16 +166,38 @@ export default function App() {
     }
 
     setInput('')
-    setMessages((m) => [
-      ...m,
+    setMessages((all) => [
+      // A new message cancels an unanswered confirmation (the backend does the same)
+      ...all.map((m) =>
+        m.confirm?.status === 'pending'
+          ? { ...m, confirm: { ...m.confirm, status: 'superseded' as const } }
+          : m,
+      ),
       { role: 'user', text: message },
       { role: 'assistant', text: '', steps: [], streaming: true },
     ])
+    await runStream((signal) => api.chatStream(message, id, handleEvent, signal))
+  }
+
+  /** Approve or cancel the paused actions; the rest of the run streams into the same reply. */
+  async function decide(approve: boolean) {
+    if (!threadId || busy) return
+    updateReply((m) => ({
+      ...m,
+      text: '',
+      streaming: true,
+      confirm: m.confirm && { ...m.confirm, status: approve ? 'approved' : 'cancelled' },
+    }))
+    await runStream((signal) => api.chatResume(threadId, approve, handleEvent, signal))
+  }
+
+  /** Shared by send() and decide(): busy state, Stop button and error handling. */
+  async function runStream(start: (signal: AbortSignal) => Promise<void>) {
     setBusy(true)
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      await api.chatStream(message, id, handleEvent, controller.signal)
+      await start(controller.signal)
     } catch (err) {
       if ((err as Error).name === 'AbortError') {
         updateReply((m) => ({ ...m, text: m.text || '_(stopped)_' }))
@@ -267,9 +310,17 @@ export default function App() {
                   ))}
                 </details>
               )}
+              {m.confirm && (
+                <ConfirmCard
+                  actions={m.confirm.actions}
+                  status={m.confirm.status}
+                  disabled={busy}
+                  onDecide={decide}
+                />
+              )}
               {m.role !== 'assistant' ? (
                 <div className="bubble">{m.text}</div>
-              ) : m.streaming && !m.text ? (
+              ) : m.confirm && !m.text && !m.streaming ? null : m.streaming && !m.text ? (
                 <div className="bubble thinking">
                   {m.steps?.some((s) => s.running) ? 'Working…' : 'Thinking…'}
                 </div>

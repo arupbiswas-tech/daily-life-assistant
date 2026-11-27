@@ -137,6 +137,16 @@ SCRIPT = [
     # Turn 7 (streamed): answer from an uploaded document, with a citation
     call("search_documents", {"query": "how long is the laptop warranty"}, "c7"),
     AIMessage(content="Your laptop has a 2-year warranty [warranty.pdf, p. 2]."),
+    # Turn 8: a delete pauses for confirmation; the user approves
+    call("delete_task", {"task_id": 1}, "c8"),
+    AIMessage(content="Deleted the electricity bill task."),
+    # Turn 9: the user cancels a delete
+    call("delete_document", {"filename": "warranty.pdf"}, "c9"),
+    AIMessage(content="OK, I kept warranty.pdf."),
+    # Turn 10: a delete is pending, but the user sends a new message instead (turn 11).
+    # The pending delete is closed without a model call, so the next reply is for turn 11.
+    call("delete_document", {"filename": "warranty.pdf"}, "c10"),
+    AIMessage(content="Hello again!"),
 ]
 
 
@@ -302,10 +312,93 @@ def test_delete_document_removes_its_chunks(client):
     assert client.delete(f"/api/documents/{doc_id}").status_code == 404
 
 
+def resume_events(client, approve: bool, thread_id="t1") -> list[dict]:
+    with client.stream(
+        "POST", "/api/chat/resume", json={"thread_id": thread_id, "approve": approve}
+    ) as res:
+        assert res.status_code == 200, res.read()
+        body = "".join(res.iter_text())
+    return [json.loads(block[len("data: ") :]) for block in body.split("\n\n") if block]
+
+
+def task_titles(client) -> list[str]:
+    return [t["title"] for t in client.get("/api/tasks").json()]
+
+
+def document_names(client) -> list[str]:
+    return [d["filename"] for d in client.get("/api/documents").json()]
+
+
+def test_delete_pauses_for_confirmation_then_runs_when_approved(client):
+    events = stream_events(client, "Delete the electricity bill task")
+    confirm = next(e for e in events if e["type"] == "confirm")
+    assert confirm["actions"][0]["name"] == "delete_task"
+    # The card shows the real task, not just an id
+    assert confirm["actions"][0]["description"] == (
+        'Delete the task "Pay electricity bill" (due 2026-11-28)'
+    )
+    assert events[-1]["type"] == "done" and events[-1]["awaiting_confirmation"] is True
+    assert not any(e["type"] == "tool_end" for e in events)  # nothing ran yet
+    assert "Pay electricity bill" in task_titles(client)
+
+    events = resume_events(client, approve=True)
+    end = next(e for e in events if e["type"] == "tool_end")
+    assert end["name"] == "delete_task" and end["result"] == "Deleted task 1."
+    assert events[-1]["reply"] == "Deleted the electricity bill task."
+    assert events[-1]["awaiting_confirmation"] is False
+    assert "Pay electricity bill" not in task_titles(client)
+
+
+def test_cancelled_delete_does_not_run(client):
+    events = stream_events(client, "Delete my warranty document")
+    assert next(e for e in events if e["type"] == "confirm")["actions"][0]["description"] == (
+        'Delete the document "warranty.pdf" and its search index'
+    )
+
+    events = resume_events(client, approve=False)
+    end = next(e for e in events if e["type"] == "tool_end")
+    assert "not done" in end["result"]
+    assert events[-1]["reply"] == "OK, I kept warranty.pdf."
+    assert "warranty.pdf" in document_names(client)
+
+
+def test_new_message_cancels_a_pending_confirmation(client):
+    stream_events(client, "Delete my warranty document")
+    assert main._pending_actions(main.get_agent(), "t1")
+
+    body = chat(client, "Actually, never mind. Hi!")
+    assert body["reply"] == "Hello again!"
+    assert not main._pending_actions(main.get_agent(), "t1")
+    assert "warranty.pdf" in document_names(client)
+
+    # The paused call was closed with a "not done" result, right before the new message
+    messages = main.get_agent().get_state({"configurable": {"thread_id": "t1"}}).values["messages"]
+    closed = next(m for m in messages if m.type == "tool" and m.tool_call_id == "c10")
+    assert closed.content.startswith("Not done")
+    assert messages[messages.index(closed) + 1].content == "Actually, never mind. Hi!"
+
+
+def test_resume_without_pending_confirmation_is_rejected(client):
+    res = client.post("/api/chat/resume", json={"thread_id": "t1", "approve": True})
+    assert res.status_code == 409
+
+
+def test_note_confirmation_shows_the_note_text(client):
+    from app.confirmations import CONFIRM_TOOLS
+
+    note = memory.save_note("The gym locker code is 1234.")
+    describe = CONFIRM_TOOLS["delete_note"]
+    assert describe({"args": {"note_id": note["id"]}}, None, None) == (
+        'Delete the note "The gym locker code is 1234."'
+    )
+    assert memory.delete_note(note["id"]) is True
+    assert memory.delete_note(note["id"]) is False
+
+
 def test_conversation_memory_kept_per_thread(client):
     state = main.get_agent().get_state({"configurable": {"thread_id": "t1"}})
     human_turns = [m for m in state.values["messages"] if m.type == "human"]
-    assert len(human_turns) == 7
+    assert len(human_turns) == 11
 
 
 def test_week_calendar_maps_weekdays_to_dates():

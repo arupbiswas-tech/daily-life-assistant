@@ -23,6 +23,22 @@ def search_documents(query: str) -> str:
 
 
 @tool
+def delete_document(filename: str) -> str:
+    """Permanently delete an uploaded document so it can no longer be searched.
+    The user is asked to confirm in the app before it runs; don't ask in text first.
+
+    Args:
+        filename: Exact file name, as shown by list_documents.
+    """
+    matches = db.find_documents_by_filename(filename)
+    if not matches:
+        return f"No document called {filename!r}. Use list_documents to see the exact names."
+    for doc in matches:
+        documents.delete(doc["id"])
+    return f"Deleted {filename}."
+
+
+@tool
 def list_documents() -> str:
     """List the documents the user has uploaded (file name, pages, upload date)."""
     docs = [

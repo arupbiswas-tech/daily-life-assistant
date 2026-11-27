@@ -20,9 +20,14 @@ A personal AI agent for everyday life. Chat in plain language and it manages you
 > *"My washing machine is 3 years old and the motor failed. What will I have to pay for?"*
 > The agent searches the uploaded warranty PDF and cites the exact pages. Click a source to see the passage it used.
 
+<img src="docs/screenshot-confirm.png" alt="The agent pauses and asks for confirmation before deleting a task" width="600">
+
+> *"Delete the batteries task"* pauses the agent until you decide. The card shows the real task, not just an id.
+
 ## Features
 
 - **Tool-using agent:** a LangGraph agent loop on Groq (`openai/gpt-oss-120b`) that plans, calls tools and recovers from tool errors
+- **Human in the loop:** deleting a task, note or document pauses the agent (a LangGraph `interrupt`) and shows a confirmation card describing exactly what will be removed. Nothing is deleted until you click **Delete**.
 - **Chat with your documents (RAG):** upload PDF, TXT or MD files (button or drag & drop). They are split per page, embedded locally and stored in **Chroma**. Answers cite `[file.pdf, p. 2]`, and a **Sources** list shows the exact passages used
 - **Live streaming:** replies stream token by token over Server-Sent Events, with tool calls shown live as they run (spinner, then a checkmark), and a Stop button
 - **To-do list:** add, list and complete tasks; dates like "Friday" or "tomorrow" are converted to real dates
@@ -80,6 +85,7 @@ The first note or document you add downloads the embedding model (~80 MB) once. 
 - "Remember: the car service centre number is 98xxxxxx"
 - "What was the number for the car garage?"
 - "Will it rain tomorrow? Should I carry an umbrella?"
+- "Delete the electricity bill task" (a confirmation card appears; try both **Delete** and **Cancel**)
 
 **Documents:** upload the fictional samples in [`docs/sample-documents/`](docs/sample-documents/) (a washing-machine warranty and a flat rental agreement), then ask:
 
@@ -90,6 +96,8 @@ The first note or document you add downloads the embedding model (~80 MB) once. 
 ## Engineering highlights
 
 Problems found and solved while building this:
+
+- **Confirmations that survive real use.** `HumanInTheLoopMiddleware` pauses the graph before any delete tool runs, and the checkpointer keeps the paused run. The UI shows a card, and `POST /api/chat/resume` continues the run with the user's approve or cancel decision, streaming the rest of it. The hard part was a user who ignores the card and types something else. The first version resumed with a rejection, which cost an extra model call that the user never saw, and gpt-oss then retried the same delete twice before answering (14 s, plus a confused, duplicated reply). Now the paused tool calls are closed by writing a "not done" result straight into the saved state (`update_state`), with no model call, and the new message is answered in about 1 s. The cards also describe the real item ("Delete the task "Renew passport" (due 2026-11-27)"), and the prompt tells the model not to ask "are you sure?" in text as well, so you're never asked twice.
 
 - **RAG that searches when it should, and only then.** At first the agent answered "how much notice do I give for my flat?" from general knowledge, even though the rental agreement had been uploaded, because it didn't know the file existed. The system prompt now lists the uploaded documents on every call, so the agent searches them first. Another question made it search four times in a row; the prompt now allows at most one retry with different wording before saying the document doesn't cover it.
 - **Retrieval quality.** Every chunk keeps its file name and page number, and each result carries a ready-made citation label (`cite_as`), so the model doesn't have to build one. Results below a measured relevance cutoff (0.2 cosine similarity) are dropped, while the best match is always kept. Re-uploading a file replaces the old version instead of duplicating its chunks.
@@ -112,6 +120,7 @@ Problems found and solved while building this:
 │   ├── app/
 │   │   ├── main.py             # FastAPI routes: chat (+ stream), tasks, notes, documents
 │   │   ├── agent.py            # agent, dynamic prompt, error middleware, memory
+│   │   ├── confirmations.py    # which tools need approval, and how each is described
 │   │   ├── documents.py        # RAG: extract, chunk, embed, search, delete
 │   │   ├── config.py           # settings from environment variables
 │   │   ├── db.py               # SQLite tasks + document list
@@ -121,7 +130,7 @@ Problems found and solved while building this:
 ├── docs/sample-documents/      # fictional PDFs to try document Q&A
 └── frontend/
     ├── Dockerfile, nginx.conf  # Vite build served by nginx, /api proxied
-    └── src/                    # App.tsx, api.ts (typed client), components/ (Sources, DocumentsPanel)
+    └── src/                    # App.tsx, api.ts (typed client), components/ (ConfirmCard, Sources, DocumentsPanel)
 ```
 
 ## Development
@@ -157,7 +166,7 @@ curl -H "Authorization: Bearer $GROQ_API_KEY" https://api.groq.com/openai/v1/mod
 - [x] Stream replies token by token (Server-Sent Events)
 - [x] Chat with your documents: PDF upload to Chroma, with citations
 - [ ] OCR for scanned PDFs
-- [ ] Ask for confirmation before destructive actions (LangGraph `interrupt`)
+- [x] Ask for confirmation before destructive actions (LangGraph `interrupt`)
 - [ ] Voice input with Groq Whisper
 - [ ] Daily morning briefing (tasks + weather + news)
 - [ ] Tracing with LangSmith and a tool-selection eval set

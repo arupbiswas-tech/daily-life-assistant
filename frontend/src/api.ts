@@ -56,28 +56,46 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
-// Events sent by POST /api/chat/stream (Server-Sent Events)
+/** An action the agent wants to take that needs the user's approval (e.g. a delete). */
+export interface ConfirmAction {
+  name: string
+  args: Record<string, unknown>
+  description: string
+}
+
+// Events sent by POST /api/chat/stream and /api/chat/resume (Server-Sent Events)
 export type StreamEvent =
   | { type: 'token'; text: string }
   | { type: 'tool_start'; id: string; name: string; args: Record<string, unknown> }
   | { type: 'tool_end'; id: string; name: string; result: string; sources: Source[] }
-  | { type: 'done'; thread_id: string; reply: string }
+  | { type: 'confirm'; actions: ConfirmAction[] }
+  | { type: 'done'; thread_id: string; reply: string; awaiting_confirmation: boolean }
   | { type: 'error'; message: string }
 
+type OnEvent = (event: StreamEvent) => void
+
+/** Send a message and receive the agent's progress as it happens. */
+const chatStream = (message: string, threadId: string, onEvent: OnEvent, signal?: AbortSignal) =>
+  streamEvents('/api/chat/stream', { message, thread_id: threadId }, onEvent, signal)
+
+/** Approve or cancel the actions the agent paused on, and receive the rest of the run. */
+const chatResume = (threadId: string, approve: boolean, onEvent: OnEvent, signal?: AbortSignal) =>
+  streamEvents('/api/chat/resume', { thread_id: threadId, approve }, onEvent, signal)
+
 /**
- * Send a message and receive the agent's progress as it happens.
- * EventSource only supports GET, so this reads the SSE stream from fetch() directly.
+ * POST a JSON body and parse the Server-Sent Events response.
+ * EventSource only supports GET, so this reads the stream from fetch() directly.
  */
-async function chatStream(
-  message: string,
-  threadId: string | null,
-  onEvent: (event: StreamEvent) => void,
+async function streamEvents(
+  url: string,
+  body: object,
+  onEvent: OnEvent,
   signal?: AbortSignal,
 ): Promise<void> {
-  const res = await fetch('/api/chat/stream', {
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, thread_id: threadId }),
+    body: JSON.stringify(body),
     signal,
   })
   if (!res.ok || !res.body) {
@@ -107,6 +125,7 @@ async function chatStream(
 
 export const api = {
   chatStream,
+  chatResume,
   chat: (message: string, threadId: string | null) =>
     request<ChatResponse>('/chat', {
       method: 'POST',

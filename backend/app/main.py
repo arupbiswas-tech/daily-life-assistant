@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from . import db, documents, memory
@@ -50,6 +51,12 @@ class ChatResponse(BaseModel):
     thread_id: str
     reply: str
     steps: list[ToolStep]
+    confirm: list[dict] = []  # actions waiting for the user's approval, if any
+
+
+class ResumeRequest(BaseModel):
+    thread_id: str
+    approve: bool
 
 
 @app.get("/api/health")
@@ -62,10 +69,8 @@ def chat(req: ChatRequest) -> ChatResponse:
     thread_id = req.thread_id or str(uuid.uuid4())
     try:
         agent = get_agent()
-        result = agent.invoke(
-            {"messages": [HumanMessage(req.message)]},
-            config={"configurable": {"thread_id": thread_id}},
-        )
+        _cancel_pending_confirmation(agent, thread_id)
+        result = agent.invoke({"messages": [HumanMessage(req.message)]}, config=_config(thread_id))
     except RuntimeError as exc:  # e.g. missing API key
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except Exception as exc:
@@ -89,7 +94,8 @@ def chat(req: ChatRequest) -> ChatResponse:
         for call in m.tool_calls
     ]
     reply = next((m.text for m in reversed(turn) if isinstance(m, AIMessage) and m.text), "")
-    return ChatResponse(thread_id=thread_id, reply=reply, steps=steps)
+    confirm = [a for i in result.get("__interrupt__", ()) for a in i.value["action_requests"]]
+    return ChatResponse(thread_id=thread_id, reply=reply, steps=steps, confirm=confirm)
 
 
 @app.post("/api/chat/stream")
@@ -99,41 +105,119 @@ def chat_stream(req: ChatRequest) -> StreamingResponse:
     Each event is `data: {json}` with a `type` field:
       token      {"text"}                    a piece of the reply as the model writes it
       tool_start {"id", "name", "args"}      the agent decided to call a tool
-      tool_end   {"id", "name", "result"}    the tool finished
-      done       {"thread_id", "reply"}      final answer (text after the last tool call)
+      tool_end   {"id", "name", "result", "sources"}   the tool finished
+      confirm    {"actions": [{"name", "args", "description"}]}
+                                             paused: the user must approve these actions
+                                             (answer with POST /api/chat/resume)
+      done       {"thread_id", "reply", "awaiting_confirmation"}
       error      {"message"}
     """
     thread_id = req.thread_id or str(uuid.uuid4())
+    agent = _agent_or_500()  # fail fast (e.g. missing API key) with a normal HTTP error
+
+    def events() -> Iterator[str]:
+        try:
+            _cancel_pending_confirmation(agent, thread_id)
+        except Exception as exc:
+            log.exception("Could not cancel a pending confirmation")
+            yield _sse("error", message=f"Agent error: {exc}")
+            return
+        yield from _stream_run(agent, {"messages": [HumanMessage(req.message)]}, thread_id)
+
+    return _sse_response(events())
+
+
+@app.post("/api/chat/resume")
+def chat_resume(req: ResumeRequest) -> StreamingResponse:
+    """Answer a confirmation request (approve or cancel), then stream the rest of the run."""
+    agent = _agent_or_500()
+    pending = _pending_actions(agent, req.thread_id)
+    if not pending:
+        raise HTTPException(status_code=409, detail="Nothing is waiting for confirmation.")
+    decision = (
+        {"type": "approve"}
+        if req.approve
+        else {"type": "reject", "message": "The user clicked Cancel, so this was not done."}
+    )
+    command = Command(resume={"decisions": [decision] * len(pending)})
+    return _sse_response(_stream_run(agent, command, req.thread_id))
+
+
+def _stream_run(agent, graph_input, thread_id: str) -> Iterator[str]:
+    """Run the agent and turn its progress into SSE events (shared by chat and resume)."""
+    reply = ""  # text written since the last tool call = the final answer
+    awaiting = False
     try:
-        agent = get_agent()  # fail fast (e.g. missing API key) with a normal HTTP error
+        for mode, data in agent.stream(
+            graph_input,
+            config=_config(thread_id),
+            # "messages": LLM tokens as they arrive; "updates": each node's finished output
+            stream_mode=["messages", "updates"],
+        ):
+            if mode == "messages":
+                if text := _token_text(*data):
+                    reply += text
+                    yield _sse("token", text=text)
+                continue
+            for event in _tool_events(data):
+                if event["type"] == "tool_start":
+                    reply = ""  # text before a tool call isn't the final answer
+                if event["type"] == "confirm":
+                    awaiting = True
+                yield _sse(**event)
+        yield _sse("done", thread_id=thread_id, reply=reply.strip(), awaiting_confirmation=awaiting)
+    except Exception as exc:
+        log.exception("Agent failed while streaming")
+        yield _sse("error", message=f"Agent error: {exc}")
+
+
+def _pending_actions(agent, thread_id: str) -> list[dict]:
+    """Actions in this conversation that are paused, waiting for the user's decision."""
+    state = agent.get_state(_config(thread_id))
+    return [a for i in state.interrupts for a in i.value["action_requests"]]
+
+
+def _cancel_pending_confirmation(agent, thread_id: str) -> None:
+    """If the user writes a new message instead of answering a confirmation, cancel it.
+
+    The paused tool calls get a "not done" result written straight into the saved state.
+    That closes them without a model call. (Resuming with a rejection would make the model
+    answer the rejection first, and in testing it then tried the same delete again.)
+    """
+    config = _config(thread_id)
+    state = agent.get_state(config)
+    if not state.interrupts:
+        return
+    messages = state.values["messages"]
+    answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+    last_ai = next(m for m in reversed(messages) if isinstance(m, AIMessage))
+    cancelled = [
+        ToolMessage(
+            content="Not done: the user sent a new message instead of confirming.",
+            tool_call_id=call["id"],
+            name=call["name"],
+            status="error",
+        )
+        for call in last_ai.tool_calls
+        if call["id"] not in answered
+    ]
+    agent.update_state(config, {"messages": cancelled}, as_node="tools")
+
+
+def _agent_or_500():
+    try:
+        return get_agent()
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    def events() -> Iterator[str]:
-        reply = ""  # text written since the last tool call = the final answer
-        try:
-            for mode, data in agent.stream(
-                {"messages": [HumanMessage(req.message)]},
-                config={"configurable": {"thread_id": thread_id}},
-                # "messages": LLM tokens as they arrive; "updates": each node's finished output
-                stream_mode=["messages", "updates"],
-            ):
-                if mode == "messages":
-                    if text := _token_text(*data):
-                        reply += text
-                        yield _sse("token", text=text)
-                    continue
-                for event in _tool_events(data):
-                    if event["type"] == "tool_start":
-                        reply = ""  # text before a tool call isn't the final answer
-                    yield _sse(**event)
-            yield _sse("done", thread_id=thread_id, reply=reply.strip())
-        except Exception as exc:
-            log.exception("Agent failed while streaming")
-            yield _sse("error", message=f"Agent error: {exc}")
 
+def _config(thread_id: str) -> dict:
+    return {"configurable": {"thread_id": thread_id}}
+
+
+def _sse_response(events: Iterator[str]) -> StreamingResponse:
     return StreamingResponse(
-        events(),
+        events,
         media_type="text/event-stream",
         # X-Accel-Buffering tells nginx to pass events through immediately
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -191,9 +275,15 @@ def _token_text(chunk, metadata: dict) -> str:
 
 
 def _tool_events(update: dict) -> Iterator[dict]:
-    """Turn a graph-node update into tool_start / tool_end events."""
+    """Turn a graph-node update into tool_start / tool_end / confirm events."""
     for node, node_update in update.items():
-        for msg in (node_update or {}).get("messages", []):
+        if node == "__interrupt__":  # the run paused for human approval
+            actions = [a for i in node_update for a in i.value["action_requests"]]
+            yield {"type": "confirm", "actions": actions}
+            continue
+        if not isinstance(node_update, dict):
+            continue
+        for msg in node_update.get("messages", []):
             if node == "model" and isinstance(msg, AIMessage):
                 for call in msg.tool_calls:
                     yield {
@@ -202,7 +292,9 @@ def _tool_events(update: dict) -> Iterator[dict]:
                         "name": call["name"],
                         "args": call["args"],
                     }
-            elif node == "tools" and isinstance(msg, ToolMessage):
+            # Tool results come from the tools node, or from the confirmation
+            # middleware when the user cancels an action
+            elif isinstance(msg, ToolMessage):
                 yield {
                     "type": "tool_end",
                     "id": msg.tool_call_id,

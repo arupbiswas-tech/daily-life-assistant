@@ -83,6 +83,16 @@ def set_task_done(task_id: int, done: bool = True) -> dict:
         return get_task(task_id, conn)
 
 
+def find_task(task_id: int) -> dict:
+    with connect() as conn:
+        return get_task(task_id, conn)
+
+
+def delete_task(task_id: int) -> bool:
+    with connect() as conn:
+        return conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount > 0
+
+
 def add_document(doc: dict) -> None:
     with connect() as conn:
         conn.execute(

@@ -75,3 +75,15 @@ def recent_notes(limit: int = 20) -> list[dict]:
     ]
     notes.sort(key=lambda n: n["created_at"] or "", reverse=True)
     return notes[:limit]
+
+
+def get_note(note_id: str) -> dict:
+    res = get_collection().get(ids=[note_id], include=["documents"])
+    return {"id": note_id, "text": res["documents"][0]} if res["ids"] else {}
+
+
+def delete_note(note_id: str) -> bool:
+    if not get_note(note_id):
+        return False
+    get_collection().delete(ids=[note_id])
+    return True

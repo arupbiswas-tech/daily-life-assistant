@@ -35,6 +35,19 @@ def list_tasks(include_done: bool = False, due_date: str | None = None) -> str:
 
 
 @tool
+def delete_task(task_id: int) -> str:
+    """Permanently delete a task (use complete_task for tasks that are done).
+    The user is asked to confirm in the app before it runs; don't ask in text first.
+
+    Args:
+        task_id: The id of the task to delete. Call list_tasks first if you don't know it.
+    """
+    if db.delete_task(task_id):
+        return f"Deleted task {task_id}."
+    return f"No task with id {task_id}."
+
+
+@tool
 def complete_task(task_id: int) -> str:
     """Mark a task as done. Call list_tasks first if you don't know the task's id.
 

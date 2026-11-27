@@ -76,6 +76,23 @@ button, textarea { font: inherit; color: inherit; }
 .msg.error .bubble { color: var(--error); border-color: var(--error); }
 .bubble.thinking { color: var(--muted); font-style: italic; }
 
+/* Confirmation card for destructive actions */
+.confirm-card {
+  border: 1px solid #d97706; background: color-mix(in srgb, #f59e0b 10%, var(--panel));
+  border-radius: 12px; padding: 10px 14px; max-width: 520px;
+}
+.confirm-card.approved, .confirm-card.cancelled, .confirm-card.superseded {
+  border-color: var(--border); background: var(--panel);
+}
+.confirm-title { margin: 0 0 4px; font-weight: 600; font-size: 14px; }
+.confirm-card ul { margin: 0 0 8px; padding-left: 1.2em; }
+.confirm-buttons { display: flex; gap: 8px; }
+.confirm-buttons button { padding: 6px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+button.danger { background: #dc2626; color: #fff; border: none; }
+button.danger:hover:not(:disabled) { background: #b91c1c; }
+.confirm-status { margin: 0; font-size: 13px; color: var(--muted); }
+.confirm-card.approved .confirm-status { color: #16a34a; }
+
 /* Document sources under an answer */
 .sources { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .sources-label {

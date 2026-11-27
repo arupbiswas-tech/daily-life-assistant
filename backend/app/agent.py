@@ -14,6 +14,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from . import db
 from .config import get_settings
+from .confirmations import confirmation_middleware
 from .tools import ALL_TOOLS
 
 SYSTEM_PROMPT = """You are a friendly, practical personal assistant that helps with day-to-day life.
@@ -36,6 +37,9 @@ How to work:
   Answer from what it returns, and cite each fact inline with square brackets, exactly
   as [cite_as], e.g. [warranty.pdf, p. 2]. If the first search finds nothing useful, try one
   different wording at most, then say the documents don't cover it.
+- Deleting tasks, notes or documents shows the user a confirmation button in the app, so
+  call the delete tool directly; don't ask "are you sure?" in text first. If the user
+  declines, accept it and don't try again.
 - Keep answers short and clear. Use bullet lists for several items.
 - If a tool returns an error, explain the problem simply and suggest what to do."""
 
@@ -96,7 +100,7 @@ def build_agent(model: BaseChatModel, checkpointer=None):
     return create_agent(
         model,
         tools=ALL_TOOLS,
-        middleware=[personal_prompt, tool_errors_to_messages],
+        middleware=[personal_prompt, tool_errors_to_messages, confirmation_middleware()],
         checkpointer=checkpointer,
     )
 
