@@ -139,6 +139,14 @@ export const api = {
     const res = await fetch(`/api/documents/${id}`, { method: 'DELETE' })
     if (!res.ok) throw new Error(`Delete failed (${res.status})`)
   },
+  transcribe: async (audio: Blob, filename: string): Promise<string> => {
+    const form = new FormData()
+    form.append('file', audio, filename)
+    const res = await fetch('/api/transcribe', { method: 'POST', body: form })
+    const body = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(body?.detail ?? `Transcription failed (${res.status})`)
+    return body.text as string
+  },
   uploadDocument: async (file: File): Promise<DocumentInfo> => {
     const form = new FormData()
     form.append('file', file)

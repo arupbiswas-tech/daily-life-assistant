@@ -9,11 +9,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from groq import APIError as GroqAPIError
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from . import db, documents, memory
+from . import db, documents, memory, transcription
 from .agent import get_agent
 from .config import get_settings
 
@@ -259,6 +260,22 @@ def upload_document(file: UploadFile) -> dict:
         return documents.ingest(file.filename or "document", data)
     except documents.DocumentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/transcribe")
+def transcribe_audio(file: UploadFile) -> dict:
+    """Voice input: speech in, text out (Groq Whisper). The UI puts the text in the input box."""
+    limit = settings.max_audio_mb * 1024 * 1024
+    audio = file.file.read(limit + 1)
+    try:
+        return {"text": transcription.transcribe(file.filename or "recording.webm", audio)}
+    except transcription.TranscriptionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:  # missing API key
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except GroqAPIError as exc:
+        log.exception("Transcription failed")
+        raise HTTPException(status_code=502, detail=f"Transcription failed: {exc}") from exc
 
 
 @app.delete("/api/documents/{doc_id}", status_code=204)

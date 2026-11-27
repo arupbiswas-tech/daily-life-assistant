@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     groq_temperature: float = 0.0
 
+    # Voice input (Groq Whisper)
+    groq_transcription_model: str = "whisper-large-v3-turbo"
+    transcription_language: str = ""  # e.g. "en"; empty = detect automatically
+    max_audio_mb: int = 20
+
     # Chroma vector database (the "chroma" service in docker-compose)
     chroma_host: str = "chroma"
     chroma_port: int = 8000

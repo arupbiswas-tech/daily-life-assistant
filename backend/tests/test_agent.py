@@ -395,6 +395,50 @@ def test_note_confirmation_shows_the_note_text(client):
     assert memory.delete_note(note["id"]) is False
 
 
+class FakeWhisper:
+    """Stands in for the Groq client: records the request, returns a fixed transcript."""
+
+    def __init__(self, text: str):
+        self.text, self.calls = text, []
+        self.audio = self.transcriptions = self  # client.audio.transcriptions.create(...)
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return type("Transcription", (), {"text": self.text})()
+
+
+def transcribe(client, monkeypatch, text: str, filename="note.webm", audio=b"\x1a" * 5000):
+    from app import transcription
+
+    fake = FakeWhisper(text)
+    monkeypatch.setattr(transcription, "client", lambda: fake)
+    res = client.post("/api/transcribe", files={"file": (filename, audio, "audio/webm")})
+    return res, fake
+
+
+def test_transcribe_returns_the_text(client, monkeypatch):
+    res, fake = transcribe(client, monkeypatch, "  Add buy milk to my tasks for tomorrow. ")
+    assert res.status_code == 200
+    assert res.json() == {"text": "Add buy milk to my tasks for tomorrow."}
+    sent = fake.calls[0]
+    assert sent["model"] == "whisper-large-v3-turbo"
+    assert sent["file"] == ("note.webm", b"\x1a" * 5000)  # name kept so Groq knows the format
+
+
+@pytest.mark.parametrize(
+    ("filename", "audio", "text", "message"),
+    [
+        ("note.exe", b"\x1a" * 5000, "hi", "Unsupported audio format"),
+        ("note.webm", b"\x1a" * 10, "hi", "The recording is empty"),
+        ("note.webm", b"\x1a" * 5000, "   ", "Couldn't hear any words"),
+    ],
+)
+def test_bad_recordings_get_a_clear_error(client, monkeypatch, filename, audio, text, message):
+    res, _ = transcribe(client, monkeypatch, text, filename=filename, audio=audio)
+    assert res.status_code == 400
+    assert message in res.json()["detail"]
+
+
 def test_conversation_memory_kept_per_thread(client):
     state = main.get_agent().get_state({"configurable": {"thread_id": "t1"}})
     human_turns = [m for m in state.values["messages"] if m.type == "human"]

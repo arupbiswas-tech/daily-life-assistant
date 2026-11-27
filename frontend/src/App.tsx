@@ -16,6 +16,20 @@ import { ConfirmCard } from './components/ConfirmCard'
 import type { ConfirmStatus } from './components/ConfirmCard'
 import { DocumentsPanel } from './components/DocumentsPanel'
 import { Sources } from './components/Sources'
+import { useVoiceInput } from './useVoiceInput'
+
+const formatSeconds = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+
+function MicIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"
+      />
+    </svg>
+  )
+}
 
 interface Message {
   role: 'user' | 'assistant' | 'error'
@@ -55,6 +69,13 @@ export default function App() {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  // Voice input: the transcript goes into the message box so you can check it, then send
+  const voice = useVoiceInput((text) => {
+    setInput((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text))
+    inputRef.current?.focus()
+  })
   const abortRef = useRef<AbortController | null>(null)
 
   const refreshSidebar = useCallback(() => {
@@ -337,15 +358,48 @@ export default function App() {
           <div ref={bottomRef} />
         </div>
 
+        {voice.error && (
+          <p className="voice-error" role="alert">
+            {voice.error}{' '}
+            <button className="icon" onClick={voice.clearError} aria-label="Dismiss">
+              ×
+            </button>
+          </p>
+        )}
         <form className="composer" onSubmit={onSubmit}>
           <textarea
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Message your assistant…  (Enter to send, Shift+Enter for a new line)"
+            placeholder={
+              voice.state === 'recording'
+                ? 'Listening… click ■ when you are done'
+                : 'Message your assistant…  (Enter to send, Shift+Enter for a new line)'
+            }
             rows={2}
             autoFocus
           />
+          {voice.supported && (
+            <button
+              type="button"
+              className={`mic ${voice.state}`}
+              onClick={voice.state === 'recording' ? voice.stop : voice.start}
+              disabled={voice.state === 'transcribing'}
+              aria-label={voice.state === 'recording' ? 'Stop recording' : 'Voice input'}
+              title={voice.state === 'recording' ? 'Stop recording' : 'Voice input'}
+            >
+              {voice.state === 'recording' ? (
+                <>
+                  ■ <span className="mic-time">{formatSeconds(voice.seconds)}</span>
+                </>
+              ) : voice.state === 'transcribing' ? (
+                <span className="mic-spinner" aria-hidden="true" />
+              ) : (
+                <MicIcon />
+              )}
+            </button>
+          )}
           {busy ? (
             <button type="button" className="stop" onClick={stop}>
               Stop
