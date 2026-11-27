@@ -18,11 +18,12 @@ A personal AI agent for everyday life. Chat in plain language and it manages you
 ## Features
 
 - **Tool-using agent:** a LangGraph agent loop on Groq (`openai/gpt-oss-120b`) that plans, calls tools and recovers from tool errors
+- **Live streaming:** replies stream token by token over Server-Sent Events, with tool calls shown live as they run (spinner, then a checkmark), and a Stop button
 - **To-do list:** add, list and complete tasks; dates like "Friday" or "tomorrow" are converted to real dates
 - **Semantic memory:** notes are stored in the **Chroma** vector database and found by meaning ("bicycle lock" finds "bike lock code")
 - **Weather:** current conditions and forecast via Open-Meteo (no API key)
 - **Conversation memory:** each chat thread is saved in SQLite and survives restarts
-- **Transparent UI:** every reply shows which tools ran, with their inputs and outputs
+- **Transparent UI:** every reply shows which tools ran, with their inputs and outputs, and the sidebar updates the moment a tool changes your tasks or notes
 - **One-command setup:** `docker compose up` starts the frontend, backend and vector database
 
 ## Architecture
@@ -74,6 +75,7 @@ The first note you save downloads the embedding model (~80 MB) once. It is then 
 
 Problems found and solved while building this:
 
+- **Streaming an agent, not just an LLM.** `POST /api/chat/stream` combines two LangGraph stream modes: `messages` gives the LLM's tokens and `updates` gives each finished tool call. Together they become `token` / `tool_start` / `tool_end` / `done` events. Text the model writes *before* a tool call is a preamble, so it is dropped from the final reply. The browser reads the stream with `fetch` (EventSource only supports GET), and nginx buffering is turned off for that route. The test suite includes a fake LLM that streams like a real provider, so the event order is checked in CI.
 - **Reliable dates.** The model once treated "Monday" as tomorrow. LLMs are weak at weekday arithmetic, so the system prompt is rebuilt on every call with a 7-day calendar (via LangChain `dynamic_prompt` middleware), and a unit test covers it.
 - **Tools that can't break the conversation.** Groq rejects empty tool results, and LangChain treats a returned list as message content blocks. Every tool now returns a non-empty JSON string, with a regression test.
 - **Graceful tool failures.** A `wrap_tool_call` middleware turns tool exceptions into messages the model can read, so a bad input (e.g. "next Friday" as a date) leads to a helpful reply instead of a 500 error.
@@ -89,7 +91,7 @@ Problems found and solved while building this:
 │   ├── Dockerfile              # uv-based image
 │   ├── pyproject.toml, uv.lock
 │   ├── app/
-│   │   ├── main.py             # FastAPI routes: /api/chat, /api/tasks, /api/notes
+│   │   ├── main.py             # FastAPI routes: /api/chat(/stream), /api/tasks, /api/notes
 │   │   ├── agent.py            # agent, dynamic prompt, error middleware, memory
 │   │   ├── config.py           # settings from environment variables
 │   │   ├── db.py               # SQLite tasks
@@ -131,7 +133,7 @@ curl -H "Authorization: Bearer $GROQ_API_KEY" https://api.groq.com/openai/v1/mod
 
 ## Roadmap
 
-- [ ] Stream replies token by token (Server-Sent Events)
+- [x] Stream replies token by token (Server-Sent Events)
 - [ ] Chat with your documents: PDF upload to Chroma, with citations
 - [ ] Ask for confirmation before destructive actions (LangGraph `interrupt`)
 - [ ] Voice input with Groq Whisper

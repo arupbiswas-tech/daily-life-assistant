@@ -10,23 +10,59 @@ os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["CHROMA_COLLECTION"] = "test_notes"
 os.environ.setdefault("CHROMA_HOST", "chroma")
 
+import json
+
 import chromadb
 import pytest
-from fastapi.testclient import TestClient  # noqa: E402
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel  # noqa: E402
-from langchain_core.messages import AIMessage  # noqa: E402
-from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
+from fastapi.testclient import TestClient
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import PrivateAttr
 
-from app import main, memory  # noqa: E402
-from app.agent import build_agent  # noqa: E402
-from app.config import get_settings  # noqa: E402
+from app import main, memory
+from app.agent import build_agent
+from app.config import get_settings
 
 
-class ScriptedModel(GenericFakeChatModel):
-    """Replies with a fixed script of messages; tool binding is a no-op."""
+class ScriptedModel(BaseChatModel):
+    """A fake LLM that replies with a fixed script of messages, in order.
+
+    Supports both invoke() and streaming: text is streamed word by word and
+    tool calls as tool-call chunks, like a real provider. Tool binding is a no-op.
+    """
+
+    responses: list[AIMessage]
+    _next_index: int = PrivateAttr(default=0)
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
 
     def bind_tools(self, tools, **kwargs):
         return self
+
+    def _next(self) -> AIMessage:
+        message = self.responses[self._next_index]
+        self._next_index += 1
+        return message
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=self._next())])
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        message = self._next()
+        words = message.content.split(" ") if message.content else []
+        for i, word in enumerate(words):
+            text = word if i == len(words) - 1 else word + " "
+            yield ChatGenerationChunk(message=AIMessageChunk(content=text))
+        if message.tool_calls:
+            chunks = [
+                {"name": c["name"], "args": json.dumps(c["args"]), "id": c["id"], "index": i}
+                for i, c in enumerate(message.tool_calls)
+            ]
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=chunks))
 
 
 def call(name: str, args: dict, call_id: str) -> AIMessage:
@@ -49,12 +85,18 @@ SCRIPT = [
     # Turn 5: no tasks match -> must still be a non-empty string (Groq rejects empty content)
     call("list_tasks", {"due_date": "1999-01-01"}, "c5"),
     AIMessage(content="Nothing due that day."),
+    # Turn 6 (streamed): a short preamble, a tool call, then the streamed answer
+    AIMessage(
+        content="Let me check.",
+        tool_calls=[{"name": "list_tasks", "args": {}, "id": "c6"}],
+    ),
+    AIMessage(content="You have one task: Pay electricity bill."),
 ]
 
 
 @pytest.fixture(scope="module")
 def client():
-    agent = build_agent(ScriptedModel(messages=iter(SCRIPT)), InMemorySaver())
+    agent = build_agent(ScriptedModel(responses=SCRIPT), InMemorySaver())
     main.get_agent = lambda: agent
     with TestClient(main.app) as c:
         yield c
@@ -115,10 +157,43 @@ def test_empty_tool_result_is_a_string(client):
     assert all(isinstance(m.content, str) and m.content for m in tool_messages)
 
 
+def stream_events(client, message, thread_id="t1") -> list[dict]:
+    with client.stream(
+        "POST", "/api/chat/stream", json={"message": message, "thread_id": thread_id}
+    ) as res:
+        assert res.status_code == 200
+        assert res.headers["content-type"].startswith("text/event-stream")
+        body = "".join(res.iter_text())
+    return [json.loads(block[len("data: ") :]) for block in body.split("\n\n") if block]
+
+
+def test_stream_sends_tools_then_tokens_then_done(client):
+    events = stream_events(client, "What's on my list?")
+    types = [e["type"] for e in events]
+
+    # The order the UI relies on
+    assert types.index("tool_start") < types.index("tool_end") < types.index("done")
+    assert types[-1] == "done"
+    assert "error" not in types
+
+    start = next(e for e in events if e["type"] == "tool_start")
+    end = next(e for e in events if e["type"] == "tool_end")
+    assert start["name"] == end["name"] == "list_tasks"
+    assert start["id"] == end["id"] == "c6"
+    assert "Pay electricity bill" in end["result"]
+
+    # Tokens after the tool call make up the final reply; the preamble is not part of it
+    answer_tokens = [e["text"] for e in events[types.index("tool_end") :] if e["type"] == "token"]
+    assert len(answer_tokens) > 1  # really streamed, not sent in one piece
+    done = events[-1]
+    assert "".join(answer_tokens) == done["reply"] == "You have one task: Pay electricity bill."
+    assert done["thread_id"] == "t1"
+
+
 def test_conversation_memory_kept_per_thread(client):
     state = main.get_agent().get_state({"configurable": {"thread_id": "t1"}})
     human_turns = [m for m in state.values["messages"] if m.type == "human"]
-    assert len(human_turns) == 5
+    assert len(human_turns) == 6
 
 
 def test_week_calendar_maps_weekdays_to_dates():

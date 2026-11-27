@@ -2,9 +2,11 @@
 // Vite's dev proxy (npm run dev) or nginx (Docker) forwards them to the backend.
 
 export interface ToolStep {
+  id?: string
   name: string
   args: Record<string, unknown>
   result: string
+  running?: boolean
 }
 
 export interface ChatResponse {
@@ -39,7 +41,57 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
+// Events sent by POST /api/chat/stream (Server-Sent Events)
+export type StreamEvent =
+  | { type: 'token'; text: string }
+  | { type: 'tool_start'; id: string; name: string; args: Record<string, unknown> }
+  | { type: 'tool_end'; id: string; name: string; result: string }
+  | { type: 'done'; thread_id: string; reply: string }
+  | { type: 'error'; message: string }
+
+/**
+ * Send a message and receive the agent's progress as it happens.
+ * EventSource only supports GET, so this reads the SSE stream from fetch() directly.
+ */
+async function chatStream(
+  message: string,
+  threadId: string | null,
+  onEvent: (event: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, thread_id: threadId }),
+    signal,
+  })
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => null)
+    throw new Error(body?.detail ?? `Request failed (${res.status})`)
+  }
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += value
+    // Events are separated by a blank line; keep any partial event in the buffer
+    const blocks = buffer.split('\n\n')
+    buffer = blocks.pop() ?? ''
+    for (const block of blocks) {
+      const data = block
+        .split('\n')
+        .filter((line) => line.startsWith('data: '))
+        .map((line) => line.slice(6))
+        .join('\n')
+      if (data) onEvent(JSON.parse(data) as StreamEvent)
+    }
+  }
+}
+
 export const api = {
+  chatStream,
   chat: (message: string, threadId: string | null) =>
     request<ChatResponse>('/chat', {
       method: 'POST',

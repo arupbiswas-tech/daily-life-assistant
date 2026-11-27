@@ -3,11 +3,13 @@
 import json
 import logging
 import uuid
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from fastapi.responses import StreamingResponse
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
 
 from . import db, memory
@@ -90,6 +92,54 @@ def chat(req: ChatRequest) -> ChatResponse:
     return ChatResponse(thread_id=thread_id, reply=reply, steps=steps)
 
 
+@app.post("/api/chat/stream")
+def chat_stream(req: ChatRequest) -> StreamingResponse:
+    """Same as /api/chat, but streams Server-Sent Events while the agent works.
+
+    Each event is `data: {json}` with a `type` field:
+      token      {"text"}                    a piece of the reply as the model writes it
+      tool_start {"id", "name", "args"}      the agent decided to call a tool
+      tool_end   {"id", "name", "result"}    the tool finished
+      done       {"thread_id", "reply"}      final answer (text after the last tool call)
+      error      {"message"}
+    """
+    thread_id = req.thread_id or str(uuid.uuid4())
+    try:
+        agent = get_agent()  # fail fast (e.g. missing API key) with a normal HTTP error
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    def events() -> Iterator[str]:
+        reply = ""  # text written since the last tool call = the final answer
+        try:
+            for mode, data in agent.stream(
+                {"messages": [HumanMessage(req.message)]},
+                config={"configurable": {"thread_id": thread_id}},
+                # "messages": LLM tokens as they arrive; "updates": each node's finished output
+                stream_mode=["messages", "updates"],
+            ):
+                if mode == "messages":
+                    if text := _token_text(*data):
+                        reply += text
+                        yield _sse("token", text=text)
+                    continue
+                for event in _tool_events(data):
+                    if event["type"] == "tool_start":
+                        reply = ""  # text before a tool call isn't the final answer
+                    yield _sse(**event)
+            yield _sse("done", thread_id=thread_id, reply=reply.strip())
+        except Exception as exc:
+            log.exception("Agent failed while streaming")
+            yield _sse("error", message=f"Agent error: {exc}")
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        # X-Accel-Buffering tells nginx to pass events through immediately
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.get("/api/tasks")
 def get_tasks(include_done: bool = True) -> list[dict]:
     return db.list_tasks(include_done=include_done)
@@ -109,6 +159,39 @@ def get_notes() -> list[dict]:
         return memory.recent_notes()
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Chroma unavailable: {exc}") from exc
+
+
+def _token_text(chunk, metadata: dict) -> str:
+    """Text of an LLM token from the agent's model node ('' for anything else)."""
+    if isinstance(chunk, AIMessageChunk) and metadata.get("langgraph_node") == "model":
+        return chunk.text
+    return ""
+
+
+def _tool_events(update: dict) -> Iterator[dict]:
+    """Turn a graph-node update into tool_start / tool_end events."""
+    for node, node_update in update.items():
+        for msg in (node_update or {}).get("messages", []):
+            if node == "model" and isinstance(msg, AIMessage):
+                for call in msg.tool_calls:
+                    yield {
+                        "type": "tool_start",
+                        "id": call["id"],
+                        "name": call["name"],
+                        "args": call["args"],
+                    }
+            elif node == "tools" and isinstance(msg, ToolMessage):
+                yield {
+                    "type": "tool_end",
+                    "id": msg.tool_call_id,
+                    "name": msg.name or "",
+                    "result": _short(msg.content),
+                }
+
+
+def _sse(type: str, **payload) -> str:
+    """Format one Server-Sent Event. `type` matches the event dicts, so `_sse(**event)` works."""
+    return f"data: {json.dumps({'type': type, **payload}, ensure_ascii=False)}\n\n"
 
 
 def _short(content, limit: int = 500) -> str:
