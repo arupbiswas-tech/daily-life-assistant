@@ -1,0 +1,40 @@
+services:
+  # Vector database for the assistant's notes (semantic memory)
+  chroma:
+    image: chromadb/chroma:1.5.9   # keep in step with chromadb-client in backend/uv.lock
+    volumes:
+      - chroma-data:/data
+    restart: unless-stopped
+
+  # FastAPI + LangGraph agent (Python, managed by uv)
+  backend:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false   # CI builds without it; locally, copy .env.example to .env
+    environment:
+      CHROMA_HOST: chroma
+      CHROMA_PORT: "8000"
+      DATA_DIR: /data
+    volumes:
+      - backend-data:/data                   # tasks + conversation memory (SQLite)
+      - embedding-model:/root/.cache/chroma  # local embedding model, downloaded once
+    ports:
+      - "${BACKEND_PORT:-8001}:8000"   # API docs at http://localhost:8001/docs
+    depends_on:
+      - chroma
+    restart: unless-stopped
+
+  # React + Vite app, served by nginx; /api is forwarded to the backend
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"    # the app: http://localhost:3000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  chroma-data:
+  backend-data:
+  embedding-model:

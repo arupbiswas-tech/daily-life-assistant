@@ -1,0 +1,35 @@
+"""App settings, read from environment variables (see .env.example)."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # LLM (Groq)
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_temperature: float = 0.0
+
+    # Chroma vector database (the "chroma" service in docker-compose)
+    chroma_host: str = "chroma"
+    chroma_port: int = 8000
+    chroma_collection: str = "notes"
+
+    # Where SQLite files (tasks + conversation memory) are stored
+    data_dir: Path = Path("/data")
+
+    # Personal context the agent uses for dates and weather
+    user_timezone: str = "UTC"
+    user_city: str = ""
+
+    # Allowed browser origins (the Vite dev server); comma-separated
+    cors_origins: str = "http://localhost:5173"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

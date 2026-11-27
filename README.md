@@ -1,0 +1,151 @@
+# Daily Life Assistant
+
+[![CI](https://github.com/arupbiswas-tech/daily-life-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/arupbiswas-tech/daily-life-assistant/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-1.2-1C3C3C?logo=langchain&logoColor=white)
+![Groq](https://img.shields.io/badge/LLM-Groq-F55036)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+A personal AI agent for everyday life. Chat in plain language and it manages your to-dos, remembers facts for you, and checks the weather. It decides on its own which tools to call, and can combine several tools in one answer.
+
+![Daily Life Assistant answering a multi-part question with three tools](docs/screenshot.png)
+
+> *"I'm travelling to London on Monday. Where did I keep my passport, what's due before I leave, and will it rain there?"*
+> The agent calls **search_notes**, **list_tasks** and **get_weather**, then combines the results into one answer.
+
+## Features
+
+- **Tool-using agent:** a LangGraph agent loop on Groq (`openai/gpt-oss-120b`) that plans, calls tools and recovers from tool errors
+- **To-do list:** add, list and complete tasks; dates like "Friday" or "tomorrow" are converted to real dates
+- **Semantic memory:** notes are stored in the **Chroma** vector database and found by meaning ("bicycle lock" finds "bike lock code")
+- **Weather:** current conditions and forecast via Open-Meteo (no API key)
+- **Conversation memory:** each chat thread is saved in SQLite and survives restarts
+- **Transparent UI:** every reply shows which tools ran, with their inputs and outputs
+- **One-command setup:** `docker compose up` starts the frontend, backend and vector database
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U([User]) --> FE["React + Vite + TS<br/>(nginx)"]
+    FE -- "/api" --> BE["FastAPI"]
+    BE --> AG["LangGraph agent"]
+    AG <--> LLM["Groq LLM<br/>gpt-oss-120b"]
+    AG --> T1["Tasks tools"] --> SQL[("SQLite<br/>tasks + chat memory")]
+    AG --> T2["Notes tools"] --> VDB[("Chroma<br/>vector DB")]
+    AG --> T3["Weather tool"] --> OM["Open-Meteo API"]
+```
+
+| Layer | Tech |
+|---|---|
+| LLM | Groq (`openai/gpt-oss-120b`, configurable) |
+| Agent | LangChain 1.x `create_agent` + LangGraph, with middleware for a dynamic prompt and tool-error handling |
+| Backend | FastAPI, Python 3.13, **uv** for dependencies |
+| Memory | LangGraph `SqliteSaver` checkpointer (chat), SQLite (tasks), **Chroma** + local `all-MiniLM-L6-v2` embeddings (notes) |
+| Frontend | React 19, Vite, TypeScript, react-markdown |
+| Infra | Docker Compose (3 services), nginx, GitHub Actions CI |
+
+## Quick start
+
+You need [Docker](https://docs.docker.com/get-docker/) and a free [Groq API key](https://console.groq.com/keys).
+
+```bash
+git clone https://github.com/arupbiswas-tech/daily-life-assistant.git
+cd daily-life-assistant
+cp .env.example .env        # then set GROQ_API_KEY (and optionally USER_TIMEZONE, USER_CITY)
+docker compose up -d --build
+```
+
+Open **http://localhost:3000**. API docs are at http://localhost:8001/docs.
+
+The first note you save downloads the embedding model (~80 MB) once. It is then cached in a Docker volume.
+
+### Things to try
+
+- "Add 'pay electricity bill' to my tasks for Friday"
+- "What's on my list this week?" / "Mark the electricity bill as done"
+- "Remember: the car service centre number is 98xxxxxx"
+- "What was the number for the car garage?"
+- "Will it rain tomorrow? Should I carry an umbrella?"
+
+## Engineering highlights
+
+Problems found and solved while building this:
+
+- **Reliable dates.** The model once treated "Monday" as tomorrow. LLMs are weak at weekday arithmetic, so the system prompt is rebuilt on every call with a 7-day calendar (via LangChain `dynamic_prompt` middleware), and a unit test covers it.
+- **Tools that can't break the conversation.** Groq rejects empty tool results, and LangChain treats a returned list as message content blocks. Every tool now returns a non-empty JSON string, with a regression test.
+- **Graceful tool failures.** A `wrap_tool_call` middleware turns tool exceptions into messages the model can read, so a bad input (e.g. "next Friday" as a date) leads to a helpful reply instead of a 500 error.
+- **Tests without an API key.** The end-to-end tests run the real agent graph, tools, SQLite and Chroma, with a scripted fake LLM in place of Groq. They are fast, free and deterministic, and run in CI.
+- **Portable runtime.** Windows Smart App Control blocked a native dependency (`xxhash`) of LangGraph. Running the stack in Linux containers solves this, and lets anyone run it with one command.
+
+## Project structure
+
+```
+├── docker-compose.yml          # chroma + backend + frontend
+├── .github/workflows/ci.yml    # lint, tests, frontend build, Docker build
+├── backend/
+│   ├── Dockerfile              # uv-based image
+│   ├── pyproject.toml, uv.lock
+│   ├── app/
+│   │   ├── main.py             # FastAPI routes: /api/chat, /api/tasks, /api/notes
+│   │   ├── agent.py            # agent, dynamic prompt, error middleware, memory
+│   │   ├── config.py           # settings from environment variables
+│   │   ├── db.py               # SQLite tasks
+│   │   ├── memory.py           # Chroma notes (vector search)
+│   │   └── tools/              # tasks, notes, weather
+│   └── tests/test_agent.py     # end-to-end tests with a fake LLM
+└── frontend/
+    ├── Dockerfile, nginx.conf  # Vite build served by nginx, /api proxied
+    └── src/                    # App.tsx (chat + sidebar), api.ts (typed client)
+```
+
+## Development
+
+**Frontend with hot reload** (backend in Docker):
+
+```bash
+docker compose up -d chroma backend
+cd frontend && npm install && npm run dev     # http://localhost:5173
+```
+
+**Backend checks** (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+# from the repository root
+(cd backend && uv run ruff check . && uv run ruff format --check .)
+docker compose up -d chroma
+docker compose run --rm -v ./backend/tests:/app/tests backend uv run --no-sync --with pytest pytest -q
+```
+
+**Add a tool:** write a `@tool` function in `backend/app/tools/` (its docstring is what the model reads), add it to `ALL_TOOLS`, then run `docker compose up -d --build backend`.
+
+**Change the model:** set `GROQ_MODEL` in `.env`. If you get `model_not_found`, list the models your key can use:
+
+```bash
+curl -H "Authorization: Bearer $GROQ_API_KEY" https://api.groq.com/openai/v1/models
+```
+
+**Ports:** the app uses `3000` (frontend) and `8001` (API). Change `FRONTEND_PORT` / `BACKEND_PORT` in `.env` if they're taken.
+
+## Roadmap
+
+- [ ] Stream replies token by token (Server-Sent Events)
+- [ ] Chat with your documents: PDF upload to Chroma, with citations
+- [ ] Ask for confirmation before destructive actions (LangGraph `interrupt`)
+- [ ] Voice input with Groq Whisper
+- [ ] Daily morning briefing (tasks + weather + news)
+- [ ] Tracing with LangSmith and a tool-selection eval set
+- [ ] Live demo deployment
+
+## Author
+
+**Arup Biswas**, AI Engineer
+[GitHub](https://github.com/arupbiswas-tech) · [LinkedIn](https://www.linkedin.com/in/arup-biswas-ai-engineer/)
+
+If you find this useful, a ⭐ on the repo is appreciated.
+
+## License
+
+[MIT](LICENSE)
