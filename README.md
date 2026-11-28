@@ -27,6 +27,8 @@ A personal AI agent for everyday life. Type or speak in plain language and it ma
   </tr>
 </table>
 
+> **New to AI agents?** Follow the [beginner's step-by-step tutorial](docs/tutorial.html) ([download it](https://raw.githubusercontent.com/arupbiswas-tech/daily-life-assistant/main/docs/tutorial.html) and open it in your browser). It builds this whole app from an empty folder and explains every file, covering tool calling, LangChain, LangGraph, RAG with Chroma, FastAPI streaming, React, Dockerfiles and Docker Compose.
+
 ## Features
 
 **Agent**
@@ -186,7 +188,7 @@ The fake LLM streams text and tool calls like a real provider; LangChain's built
 │   │   ├── memory.py           # Chroma collections, notes
 │   │   └── tools/              # tasks, notes, documents, weather
 │   └── tests/test_agent.py     # end-to-end tests with a fake LLM
-├── docs/                       # screenshots, fictional sample PDFs
+├── docs/                       # beginner tutorial (tutorial.html + its builder), screenshots, sample PDFs
 └── frontend/
     ├── Dockerfile, nginx.conf  # Vite build served by nginx, /api proxied
     └── src/
@@ -214,6 +216,8 @@ docker compose run --rm -v ./backend/tests:/app/tests backend uv run --no-sync -
 ```
 
 **Add a tool:** write a `@tool` function in `backend/app/tools/` (its docstring is what the model reads) and add it to `ALL_TOOLS`. If it deletes or changes something important, add it to `CONFIRM_TOOLS` in `confirmations.py` so it asks first. Then run `docker compose up -d --build backend`.
+
+**Update the tutorial after changing code:** the code in `docs/tutorial.html` is generated from the real files. Rebuild it with `uv run --no-project --with pygments python docs/tutorial/build.py`. The build fails if any line of code is missing from the tutorial, which tells you to explain new files in `docs/tutorial/tutorial.src.html`.
 
 **Change the model:** set `GROQ_MODEL` in `.env`. If you get `model_not_found`, list the models your key can use:
 

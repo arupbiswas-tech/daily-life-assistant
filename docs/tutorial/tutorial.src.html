@@ -1,0 +1,796 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build the Daily Life Assistant: a beginner's step-by-step tutorial</title>
+<meta name="description" content="Build a voice-enabled AI agent with LangChain, LangGraph, Groq, Chroma (RAG), FastAPI, React and Docker, step by step.">
+<style>
+:root {
+  --bg: #fbfbfa; --panel: #ffffff; --text: #1f2328; --muted: #59636e; --border: #e3e6ea;
+  --accent: #2563eb; --accent-soft: #eaf1ff; --code-inline: #eff1f3;
+  --tip: #0f766e; --tip-bg: #e9f7f4; --warn: #b45309; --warn-bg: #fff6e6;
+  --check: #15803d; --check-bg: #ecf8ef; --note: #4338ca; --note-bg: #eef0ff;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1116; --panel: #151a21; --text: #e6e9ee; --muted: #9aa4b2; --border: #2a313c;
+    --accent: #78a6ff; --accent-soft: #1b2740; --code-inline: #1f2630;
+    --tip: #5eead4; --tip-bg: #0f2a27; --warn: #fbbf24; --warn-bg: #2d2412;
+    --check: #4ade80; --check-bg: #10281a; --note: #a5b4fc; --note-bg: #1d1f3b;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+#progress { position: fixed; top: 0; left: 0; height: 3px; background: var(--accent); width: 0; z-index: 10; }
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); }
+nav.toc {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 24px 18px 40px;
+  border-right: 1px solid var(--border); background: var(--panel); font-size: 14px;
+}
+nav.toc .title { font-weight: 700; margin: 0 0 4px; font-size: 15px; }
+nav.toc .subtitle { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
+nav.toc ol { margin: 0; padding-left: 0; list-style: none; counter-reset: none; }
+nav.toc li { margin: 1px 0; }
+nav.toc a {
+  display: block; padding: 4px 8px; border-radius: 6px; color: var(--muted); text-decoration: none;
+  line-height: 1.35;
+}
+nav.toc a:hover { background: var(--accent-soft); color: var(--text); }
+nav.toc a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+main { padding: 40px 48px 120px; max-width: 980px; }
+h1 { font-size: 2.1rem; line-height: 1.2; margin: 0 0 8px; }
+h2 {
+  font-size: 1.55rem; margin: 64px 0 12px; padding-top: 12px; border-top: 1px solid var(--border);
+  line-height: 1.3;
+}
+h3 { font-size: 1.15rem; margin: 32px 0 8px; }
+p, li { max-width: 78ch; }
+a { color: var(--accent); }
+code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.9em; }
+:not(pre) > code { background: var(--code-inline); padding: 1px 5px; border-radius: 4px; }
+.lead { font-size: 1.12rem; color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+.meta span {
+  border: 1px solid var(--border); background: var(--panel); border-radius: 999px;
+  padding: 3px 12px; font-size: 13px; color: var(--muted);
+}
+img.shot { width: 100%; border: 1px solid var(--border); border-radius: 10px; }
+.callout { border-left: 4px solid; border-radius: 0 8px 8px 0; padding: 10px 16px; margin: 16px 0; }
+.callout > :first-child { margin-top: 0; } .callout > :last-child { margin-bottom: 0; }
+.callout strong.label { display: block; margin-bottom: 2px; }
+.tip { border-color: var(--tip); background: var(--tip-bg); } .tip .label { color: var(--tip); }
+.warn { border-color: var(--warn); background: var(--warn-bg); } .warn .label { color: var(--warn); }
+.check { border-color: var(--check); background: var(--check-bg); } .check .label { color: var(--check); }
+.note { border-color: var(--note); background: var(--note-bg); } .note .label { color: var(--note); }
+table { border-collapse: collapse; width: 100%; margin: 12px 0 20px; font-size: 15px; }
+th, td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
+th { background: var(--panel); }
+figure.code { margin: 14px 0 22px; border-radius: 10px; overflow: hidden; border: 1px solid #30363d; }
+figure.code figcaption {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: #1c2128; color: #c9d1d9; padding: 7px 12px; font-size: 13px;
+}
+figure.code .badge {
+  background: #1f6feb; color: #fff; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 600;
+}
+figure.code .cmd-badge { background: #6e7681; }
+figure.code .path { background: none; color: #e6edf3; padding: 0; font-weight: 600; }
+figure.code .where { color: #8b949e; }
+figure.code button.copy {
+  margin-left: auto; background: #30363d; color: #e6edf3; border: 1px solid #484f58;
+  border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer;
+}
+figure.code button.copy:hover { background: #3a414a; }
+pre.highlight {
+  margin: 0; padding: 14px 16px; overflow-x: auto; background: #0d1117; color: #e6edf3;
+  font-size: 13.5px; line-height: 1.55; tab-size: 4;
+  font-variant-ligatures: none; /* show => and != as typed, not as joined symbols */
+}
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+.flow span {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+  font-size: 14px;
+}
+.flow b { color: var(--muted); font-weight: 400; }
+.diagram { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 16px 0; }
+.diagram svg { width: 100%; height: auto; display: block; }
+.diagram text { fill: var(--text); font: 13px system-ui, sans-serif; }
+.diagram .box { fill: var(--accent-soft); stroke: var(--accent); }
+.diagram .store { fill: var(--check-bg); stroke: var(--check); }
+.diagram .ext { fill: var(--warn-bg); stroke: var(--warn); }
+.diagram .line { stroke: var(--muted); stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+.diagram .small { font-size: 11px; fill: var(--muted); }
+ol.steps > li { margin-bottom: 6px; }
+kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 0.85em; background: var(--panel); }
+footer { margin-top: 80px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--border); padding-top: 16px; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  nav.toc { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+  main { padding: 24px 18px 80px; }
+}
+@media print { nav.toc, #progress, button.copy { display: none; } .layout { display: block; } }
+{{pygments_css}}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<div class="layout">
+<nav class="toc" aria-label="Tutorial steps">
+  <p class="title">Daily Life Assistant</p>
+  <p class="subtitle">Beginner's build tutorial</p>
+  {{toc}}
+</nav>
+<main>
+
+<h1>Build your own AI assistant, step by step</h1>
+<p class="lead">In this tutorial you build the <strong>Daily Life Assistant</strong>: an AI agent you can type or talk to that manages your to-do list, remembers notes, checks the weather, answers questions about your own PDFs with page-level citations, and asks before it deletes anything. It runs on your computer with one command.</p>
+<div class="meta">
+  <span>Level: beginner</span><span>Time: about 2–3 hours</span><span>Cost: free (Groq free tier)</span>
+  <span>Python · FastAPI · LangChain · LangGraph · Groq · Chroma · React · Docker</span>
+</div>
+<img class="shot" src="screenshot.png" alt="The finished app answering a question using a document search, a new task and a weather check">
+<p>The finished app. One question used three tools: it searched an uploaded rental agreement (and cited the page), added a task with the right date, and checked the weather forecast.</p>
+
+<div class="callout note"><strong class="label">How to use this tutorial</strong>
+<p>Every file of the project is in this page, in full. Work from top to bottom: <strong>create each file exactly as shown</strong> (use the <b>Copy</b> button on each code block), read the short explanation underneath, and run the checkpoints. Large files are split into parts; the label on each code block tells you whether to <em>create</em> the file or <em>add to</em> it. Parts are shown in order, so you can paste them one after another.</p>
+<p>The complete project is also on GitHub: <a href="https://github.com/arupbiswas-tech/daily-life-assistant">github.com/arupbiswas-tech/daily-life-assistant</a>. If you get stuck, compare your file with the one there.</p>
+</div>
+
+<h2 id="what-you-build">What you will build</h2>
+<p>By the end you will have a working app made of three parts, each in its own Docker container:</p>
+<div class="diagram" role="img" aria-label="Architecture: the browser talks to the frontend container, which forwards API calls to the backend. The backend runs the LangGraph agent, which talks to Groq and uses tools that read and write SQLite, Chroma and the Open-Meteo weather API.">
+<svg viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--muted)"/></marker></defs>
+  <rect class="box" x="10" y="130" width="120" height="56" rx="8"/><text x="70" y="155" text-anchor="middle">Browser</text><text class="small" x="70" y="173" text-anchor="middle">you type or speak</text>
+  <rect class="box" x="175" y="120" width="160" height="76" rx="8"/><text x="255" y="148" text-anchor="middle">frontend container</text><text class="small" x="255" y="166" text-anchor="middle">React app served by nginx</text><text class="small" x="255" y="182" text-anchor="middle">port 3000</text>
+  <rect class="box" x="380" y="100" width="190" height="116" rx="8"/><text x="475" y="128" text-anchor="middle">backend container</text><text class="small" x="475" y="148" text-anchor="middle">FastAPI (port 8001)</text><text class="small" x="475" y="166" text-anchor="middle">LangGraph agent + tools</text><text class="small" x="475" y="184" text-anchor="middle">SQLite files</text>
+  <rect class="store" x="640" y="20" width="230" height="56" rx="8"/><text x="755" y="45" text-anchor="middle">chroma container</text><text class="small" x="755" y="63" text-anchor="middle">vector database: notes + document chunks</text>
+  <rect class="ext" x="640" y="110" width="230" height="56" rx="8"/><text x="755" y="135" text-anchor="middle">Groq API (internet)</text><text class="small" x="755" y="153" text-anchor="middle">LLM gpt-oss-120b + Whisper</text>
+  <rect class="ext" x="640" y="200" width="230" height="56" rx="8"/><text x="755" y="225" text-anchor="middle">Open-Meteo API (internet)</text><text class="small" x="755" y="243" text-anchor="middle">free weather data</text>
+  <path class="line" d="M130 158 L172 158"/><path class="line" d="M335 158 L377 158"/>
+  <path class="line" d="M570 125 L637 55"/><path class="line" d="M570 145 L637 140"/><path class="line" d="M570 185 L637 225"/>
+  <text class="small" x="355" y="150" text-anchor="middle">/api</text>
+  <text class="small" x="450" y="300" text-anchor="middle">Everything starts with: docker compose up -d --build</text>
+</svg>
+</div>
+<p>Features you will implement, and the step where each one appears:</p>
+<table>
+<tr><th>Feature</th><th>What it does</th><th>Built in</th></tr>
+<tr><td>Tool calling</td><td>The AI decides to call your Python functions (add a task, check the weather...)</td><td><a href="#step-tools">Step 7</a></td></tr>
+<tr><td>Semantic memory</td><td>Notes are stored as vectors in Chroma and found by meaning</td><td><a href="#step-memory">Step 6</a></td></tr>
+<tr><td>RAG (chat with documents)</td><td>Upload a PDF and ask questions; answers cite the page</td><td><a href="#step-rag">Step 8</a></td></tr>
+<tr><td>Human in the loop</td><td>The agent pauses and asks before deleting anything</td><td><a href="#step-hitl">Step 10</a></td></tr>
+<tr><td>The agent</td><td>LangChain + LangGraph run the "think → use tool → answer" loop and remember chats</td><td><a href="#step-agent">Step 11</a></td></tr>
+<tr><td>Voice input</td><td>Speak instead of typing (Groq Whisper)</td><td><a href="#step-voice">Step 12</a></td></tr>
+<tr><td>Streaming</td><td>Answers appear word by word; tool calls show live</td><td><a href="#step-api">Step 13</a></td></tr>
+<tr><td>Web interface</td><td>React chat UI with a sidebar for documents, tasks and notes</td><td><a href="#step-frontend-setup">Steps 14–19</a></td></tr>
+<tr><td>Docker</td><td>One command starts all three containers</td><td><a href="#step-docker">Step 3</a> and <a href="#step-launch">Step 20</a></td></tr>
+<tr><td>Automated tests and CI</td><td>Tests run the real agent with a fake AI, on every push to GitHub</td><td><a href="#step-tests">Steps 21–22</a></td></tr>
+</table>
+
+<h2 id="before-you-start">Before you start</h2>
+<h3>Install these tools</h3>
+<table>
+<tr><th>Tool</th><th>Why you need it</th><th>Get it</th></tr>
+<tr><td><strong>Docker Desktop</strong> (Windows/macOS) or Docker Engine (Linux)</td><td>Runs the whole app. You don't need Python or Node.js installed on your computer: Docker provides them.</td><td><a href="https://docs.docker.com/get-docker/">docs.docker.com/get-docker</a></td></tr>
+<tr><td>A code editor</td><td>To create the files. VS Code is a good free choice.</td><td><a href="https://code.visualstudio.com/">code.visualstudio.com</a></td></tr>
+<tr><td>Git (optional)</td><td>To save your work and push it to GitHub (needed for Step 22)</td><td><a href="https://git-scm.com/downloads">git-scm.com</a></td></tr>
+</table>
+<p>Check Docker works by opening a terminal and running:</p>
+{{cmd bash}}
+docker --version
+docker compose version
+{{/cmd}}
+<p>You should see two version numbers. If you get "command not found", start Docker Desktop and open a new terminal.</p>
+
+<h3>Get a free Groq API key</h3>
+<p>Groq runs open AI models very fast and has a free tier. The app uses it for the AI model and for speech-to-text.</p>
+<ol class="steps">
+<li>Go to <a href="https://console.groq.com/keys">console.groq.com/keys</a> and sign up or log in.</li>
+<li>Click <b>Create API Key</b>, give it a name such as <code>daily-assistant</code>, and copy the key (it starts with <code>gsk_</code>).</li>
+<li>Keep it somewhere safe. You will paste it into a file called <code>.env</code> in Step 1. Never share it or commit it to GitHub.</li>
+</ol>
+
+<h3>Which terminal to use</h3>
+<ul>
+<li><strong>Windows:</strong> use <b>PowerShell</b> (or a WSL Ubuntu terminal). Avoid Git Bash for the <code>docker run -v ...</code> commands, because it rewrites folder paths.</li>
+<li><strong>macOS / Linux:</strong> use the normal Terminal.</li>
+</ul>
+<p>Where commands differ, both versions are shown. Every command is run from the <strong>project folder</strong> unless the step says otherwise.</p>
+
+<h2 id="key-ideas">Key ideas in 5 minutes</h2>
+<p>You don't need to know these in advance, but this short overview makes the code much easier to follow.</p>
+
+<h3>LLM (large language model)</h3>
+<p>An AI model that reads text and writes text. You send it a list of <em>messages</em> (a system message with instructions, then the user's messages) and it writes the next message. We use <code>openai/gpt-oss-120b</code> running on Groq.</p>
+
+<h3>Tool calling</h3>
+<p>An LLM can't check the weather or write to a database by itself. With <strong>tool calling</strong> you describe your Python functions to the model (name, what they do, and their arguments). When the model needs one, instead of answering it replies with a structured request like <code>get_weather(city="Paris")</code>. Your code runs the function and sends the result back, and the model uses it to answer.</p>
+
+<h3>The agent loop</h3>
+<p>An <strong>agent</strong> is an LLM that repeats this until it has an answer:</p>
+<div class="flow"><span>User message</span><b>→</b><span>LLM thinks</span><b>→</b><span>calls a tool?</span><b>→ yes →</b><span>run the tool</span><b>→</b><span>result back to the LLM</span><b>→ repeat… → no →</b><span>final answer</span></div>
+<p>That is how one question can use several tools, for example a document search, then a task, then the weather.</p>
+
+<h3>LangChain and LangGraph</h3>
+<ul>
+<li><strong>LangChain</strong> gives you building blocks: a common way to talk to any LLM (<code>ChatGroq</code>), the <code>@tool</code> decorator that turns a Python function into a tool, message types, and ready-made <em>middleware</em> (small plug-ins that change how the agent behaves).</li>
+<li><strong>LangGraph</strong> runs the agent loop as a <em>graph</em>: nodes (the model, the tools) connected by edges. It adds what real apps need: <strong>memory</strong> (a <em>checkpointer</em> saves every conversation), <strong>streaming</strong> (watch each step as it happens) and <strong>interrupts</strong> (pause and wait for a human).</li>
+<li>LangChain's <code>create_agent(...)</code> builds a ready-made LangGraph agent for you. That's what this project uses.</li>
+</ul>
+
+<h3>Embeddings, vector databases and Chroma</h3>
+<p>An <strong>embedding</strong> turns text into a list of numbers (a vector) so that texts with similar <em>meaning</em> get similar numbers. "Where's my bike lock code?" and "bicycle lock combination" end up close together even though the words differ. A <strong>vector database</strong> stores these vectors and finds the closest ones quickly. <strong>Chroma</strong> is an open-source vector database; we run it in its own container. The embeddings are made on your machine with a small free model (<code>all-MiniLM-L6-v2</code>, about 80&nbsp;MB).</p>
+
+<h3>RAG (retrieval-augmented generation)</h3>
+<p>RAG lets the AI answer from <em>your</em> documents. Before answering, the app <strong>retrieves</strong> the most relevant passages from your documents (using the vector database) and gives them to the LLM, which <strong>generates</strong> the answer from them, citing where each fact came from.</p>
+<div class="flow"><span>Upload PDF</span><b>→</b><span>extract text per page</span><b>→</b><span>split into chunks</span><b>→</b><span>embed + store in Chroma</span></div>
+<div class="flow"><span>Question</span><b>→</b><span>search Chroma</span><b>→</b><span>best chunks + page numbers</span><b>→</b><span>LLM answers and cites [file.pdf, p. 2]</span></div>
+
+<h3>Docker and Docker Compose</h3>
+<p>A <strong>Dockerfile</strong> is a recipe for a container image: start from a base system, install dependencies, copy your code, and say which command to run. <strong>Docker Compose</strong> starts several containers together from one file, <code>docker-compose.yml</code>, and connects them on a private network where they reach each other by name (the backend talks to <code>http://chroma:8000</code>).</p>
+
+<h3>Streaming with Server-Sent Events (SSE)</h3>
+<p>Instead of waiting for the full answer, the server sends small messages (<em>events</em>) over one HTTP response as things happen: "tool started", "a few words of text", "done". The browser updates the screen on each event.</p>
+
+<h2 id="step-project">Step 1 – Create the project folder</h2>
+<p><strong>Goal:</strong> an empty project with the right folders, plus your settings file.</p>
+<p>Create the folders. In PowerShell:</p>
+{{cmd powershell}}
+mkdir daily-life-assistant
+cd daily-life-assistant
+mkdir backend/app/tools, backend/tests, frontend/src/components, frontend/public, .github/workflows, docs
+{{/cmd}}
+<p>On macOS / Linux:</p>
+{{cmd bash}}
+mkdir daily-life-assistant && cd daily-life-assistant
+mkdir -p backend/app/tools backend/tests frontend/src/components frontend/public .github/workflows docs
+{{/cmd}}
+<p>Your folder will look like this when the tutorial is finished:</p>
+{{cmd text}}
+daily-life-assistant/
+├── .env.example, .env, .gitignore, docker-compose.yml
+├── .github/workflows/ci.yml        ← automated checks on GitHub (Step 22)
+├── backend/                        ← Python: FastAPI + LangGraph agent (Steps 2–13)
+│   ├── Dockerfile, pyproject.toml, uv.lock, .python-version, .dockerignore
+│   ├── app/  (config, db, memory, documents, confirmations, agent, transcription, main)
+│   │   └── tools/  (tasks, notes, documents, weather)
+│   └── tests/test_agent.py          ← Step 21
+└── frontend/                       ← React + Vite + TypeScript (Steps 14–19)
+    ├── Dockerfile, nginx.conf, package.json, vite.config.ts, index.html, tsconfig*.json
+    └── src/  (main.tsx, App.tsx, api.ts, useVoiceInput.ts, index.css, components/)
+{{/cmd}}
+
+<h3>Ignore files that must not be committed</h3>
+<p><code>.gitignore</code> tells Git which files to leave out: your secret <code>.env</code>, virtual environments, caches and build output.</p>
+{{file .gitignore}}
+
+<h3>The settings template</h3>
+<p><code>.env.example</code> lists every setting the app reads. It contains no secrets, so it's safe to commit. Lines starting with <code>#</code> are comments; settings that are commented out use their default value.</p>
+{{file .env.example}}
+<p>Now make your private copy and put your Groq key in it:</p>
+{{cmd powershell}}
+Copy-Item .env.example .env
+{{/cmd}}
+{{cmd bash}}
+cp .env.example .env
+{{/cmd}}
+<p>Open <code>.env</code> and set <code>GROQ_API_KEY=gsk_...</code> (your key). Also set your timezone and city, for example <code>USER_TIMEZONE=Asia/Kolkata</code> and <code>USER_CITY=Kolkata</code>; they're used for "today", "tomorrow" and the weather.</p>
+<div class="callout warn"><strong class="label">Keep your key secret</strong><p><code>.env</code> is listed in <code>.gitignore</code>, so Git will never upload it. Don't paste your key into any other file.</p></div>
+
+<h2 id="step-python">Step 2 – Python backend setup with uv</h2>
+<p><strong>Goal:</strong> declare the Python libraries the backend needs.</p>
+<p><strong>uv</strong> is a fast Python package manager. <code>pyproject.toml</code> lists the libraries; <code>uv lock</code> then writes <code>uv.lock</code>, which pins the exact version of every library so the Docker image always gets the same, tested versions.</p>
+{{file backend/pyproject.toml}}
+<table>
+<tr><th>Library</th><th>Used for</th></tr>
+<tr><td><code>fastapi</code>, <code>uvicorn</code></td><td>The web server and HTTP API</td></tr>
+<tr><td><code>langchain</code>, <code>langgraph</code></td><td>The agent (<code>create_agent</code>, tools, middleware, streaming, interrupts)</td></tr>
+<tr><td><code>langgraph-checkpoint-sqlite</code></td><td>Saves every conversation to a SQLite file</td></tr>
+<tr><td><code>langchain-groq</code>, <code>groq</code></td><td>Talk to Groq's LLM and Whisper speech-to-text</td></tr>
+<tr><td><code>chromadb-client</code>, <code>onnxruntime</code>, <code>tokenizers</code></td><td>Connect to Chroma and compute embeddings locally</td></tr>
+<tr><td><code>pypdf</code>, <code>langchain-text-splitters</code>, <code>python-multipart</code></td><td>Read PDFs, split text into chunks, receive file uploads</td></tr>
+<tr><td><code>httpx</code></td><td>Call the weather API</td></tr>
+<tr><td><code>pydantic-settings</code></td><td>Read settings from <code>.env</code></td></tr>
+<tr><td><code>pytest</code>, <code>ruff</code> (dev only)</td><td>Run tests; check and format code</td></tr>
+</table>
+<p>The <code>[tool.ruff]</code> and <code>[tool.pytest.ini_options]</code> sections configure the code checker and the test runner. <code>package = false</code> tells uv this is an app, not a library to publish.</p>
+<p>Pin the Python version the project uses:</p>
+{{file backend/.python-version}}
+<p>Now create <code>uv.lock</code>. You don't need uv installed: this runs uv inside a temporary Docker container. Run it from the project folder (the same command works in PowerShell and in a macOS/Linux terminal):</p>
+{{cmd bash}}
+docker run --rm -v "${PWD}/backend:/app" -w /app ghcr.io/astral-sh/uv:python3.13-bookworm-slim uv lock
+{{/cmd}}
+<p>You should see "Resolved ... packages" and a new file <code>backend/uv.lock</code>.</p>
+<div class="callout tip"><strong class="label">If a library update breaks something later</strong><p><code>uv lock</code> picks the newest versions available today. This tutorial was tested with LangChain 1.5, LangGraph 1.2 and Chroma 1.5. If something behaves differently, download <a href="https://github.com/arupbiswas-tech/daily-life-assistant/blob/main/backend/uv.lock"><code>backend/uv.lock</code></a> from the GitHub repository to get the exact tested versions.</p></div>
+
+<h2 id="step-docker">Step 3 – Docker: the backend image and docker-compose</h2>
+<p><strong>Goal:</strong> describe how to build the backend container and how the three containers run together.</p>
+<h3>The backend Dockerfile</h3>
+{{file backend/Dockerfile}}
+<ul>
+<li><code>FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim</code>: start from a small Linux image that already has Python 3.13 and uv.</li>
+<li>Dependencies are installed <em>before</em> the code is copied. Docker caches each step, so when you change your code, the slow "install libraries" step is reused and rebuilds take seconds.</li>
+<li><code>uv sync --locked --no-dev</code> installs exactly what's in <code>uv.lock</code>, without the dev tools.</li>
+<li><code>CMD</code> starts the web server: <code>uvicorn app.main:app</code> means "the <code>app</code> object in <code>app/main.py</code>".</li>
+</ul>
+<p><code>.dockerignore</code> keeps local clutter (and your <code>.env</code>) out of the image:</p>
+{{file backend/.dockerignore}}
+
+<h3>docker-compose.yml: all three containers</h3>
+{{file docker-compose.yml}}
+<ul>
+<li><strong>chroma</strong> uses the official Chroma image. Its data goes into a <em>named volume</em> (<code>chroma-data</code>) so it survives restarts.</li>
+<li><strong>backend</strong> is built from <code>./backend</code>. It reads your <code>.env</code> file, and gets <code>CHROMA_HOST: chroma</code>: inside the Compose network, the Chroma container is reachable by its service name. Two volumes keep the SQLite files and the downloaded embedding model.</li>
+<li><strong>frontend</strong> is built from <code>./frontend</code> (Step 19) and published on port 3000.</li>
+<li><code>"${BACKEND_PORT:-8001}:8000"</code> means "your machine's port 8001 (or the value of <code>BACKEND_PORT</code>) goes to port 8000 in the container".</li>
+</ul>
+<div class="callout check"><strong class="label">Checkpoint: start Chroma</strong>
+<p>Start just the database to check Docker is set up correctly:</p>
+{{cmd bash}}
+docker compose up -d chroma
+docker compose ps
+{{/cmd}}
+<p>You should see <code>chroma</code> with state <code>running</code>. Leave it running.</p></div>
+
+<h2 id="step-config">Step 4 – Settings</h2>
+<p><strong>Goal:</strong> one place that reads every setting from environment variables.</p>
+<p>First create an empty file <code>backend/app/__init__.py</code>. It tells Python that <code>app</code> is a package, so files can import each other with <code>from . import db</code>. (It's empty, so there's nothing to copy.)</p>
+{{file backend/app/config.py}}
+<ul>
+<li><code>Settings</code> uses <strong>pydantic-settings</strong>: each attribute is read from the environment variable with the same name in capitals (<code>groq_model</code> ← <code>GROQ_MODEL</code>). If it isn't set, the default value is used.</li>
+<li><code>@lru_cache</code> on <code>get_settings()</code> means the settings are read once and reused.</li>
+<li>Notice the RAG settings: chunk size 800 characters with 120 characters of overlap, and <code>min_relevance</code>, which you'll meet in Step 8.</li>
+</ul>
+
+<h2 id="step-db">Step 5 – SQLite storage for tasks</h2>
+<p><strong>Goal:</strong> store tasks, and the list of uploaded documents, in a SQLite database file.</p>
+<p>SQLite is a database stored in a single file. Python includes it, so there's nothing to install. Structured data with fixed fields (title, due date, done) belongs in a normal database; text that should be searched <em>by meaning</em> goes into Chroma in the next step.</p>
+{{py backend/app/db.py from=^ to=init_db}}
+<ul>
+<li><code>SCHEMA</code> creates two tables if they don't exist yet: <code>tasks</code> and <code>documents</code>.</li>
+<li><code>connect()</code> is a <em>context manager</em>: use it with <code>with connect() as conn:</code> and the connection is committed and closed automatically, even if an error happens.</li>
+<li><code>row_factory = sqlite3.Row</code> lets you read columns by name, like <code>row["title"]</code>.</li>
+</ul>
+{{py backend/app/db.py from=add_task to=delete_task}}
+<p>Functions to add, read, list, complete and delete tasks. The <code>?</code> placeholders in the SQL are filled in safely by SQLite, which protects against SQL injection: never build SQL by pasting user text into the string.</p>
+{{py backend/app/db.py from=add_document to=$}}
+<p>The <code>documents</code> table only keeps <em>information about</em> each uploaded file (name, pages, size). The text itself goes into Chroma. <code>_to_dict</code> turns a database row into a normal dictionary, converting <code>done</code> from 0/1 into <code>False</code>/<code>True</code>.</p>
+
+<h2 id="step-memory">Step 6 – Chroma vector memory for notes</h2>
+<p><strong>Goal:</strong> save notes and find them by meaning.</p>
+{{file backend/app/memory.py}}
+<ul>
+<li><code>chroma_collection(name)</code> connects to the Chroma container (<code>HttpClient</code>) and opens a <em>collection</em> (like a table). It's cached, so the connection is made once.</li>
+<li><code>DefaultEmbeddingFunction()</code> is the local embedding model. Chroma calls it automatically to turn each note into a vector when you <code>add</code> it, and to turn your question into a vector when you <code>query</code>.</li>
+<li><code>"hnsw:space": "cosine"</code> measures similarity by <em>cosine distance</em>. <code>relevance = 1 - distance</code> gives a score where 1.0 means identical meaning.</li>
+<li><code>search_notes</code> asks Chroma for the <code>k</code> closest notes. This is <strong>semantic search</strong>: "bicycle lock" finds "My bike lock code is 4321".</li>
+</ul>
+
+<h2 id="step-tools">Step 7 – Tools: teaching the AI to act</h2>
+<p><strong>Goal:</strong> write the Python functions the AI is allowed to call.</p>
+<p>LangChain's <code>@tool</code> decorator turns a function into a tool. The model sees three things: the function <strong>name</strong>, its <strong>docstring</strong> (the text in <code>"""..."""</code>) and its <strong>arguments with their types</strong>. The docstring is effectively the instruction manual for the model, so write it carefully: say when to use the tool and what each argument means.</p>
+
+<h3>A helper every tool uses</h3>
+{{file backend/app/tools/_util.py}}
+<p>Every tool returns text. This helper turns results into JSON text and replaces empty results with a sentence such as "No tasks found.". This matters: Groq rejects an empty tool result, and LangChain treats a returned Python <em>list</em> as special message content. Returning a plain, non-empty string avoids both problems.</p>
+
+<h3>Task tools</h3>
+{{file backend/app/tools/tasks.py}}
+<ul>
+<li><code>add_task</code> checks the date with <code>date.fromisoformat</code>. If the model passes "next Friday" instead of <code>2026-12-04</code>, this raises an error. The agent catches tool errors (Step 11) and shows them to the model, which then corrects itself.</li>
+<li><code>delete_task</code>'s docstring says the user will be asked to confirm. You'll build that confirmation in Step 10.</li>
+</ul>
+
+<h3>Note tools</h3>
+{{file backend/app/tools/notes.py}}
+<p>These wrap the Chroma functions from Step 6. The docstring of <code>search_notes</code> tells the model to use it "whenever the user asks about something they may have told you before".</p>
+
+<h3>The weather tool</h3>
+{{file backend/app/tools/weather.py}}
+<ul>
+<li>Two calls to the free <strong>Open-Meteo</strong> API: first <em>geocoding</em> (city name → latitude and longitude), then the <em>forecast</em>.</li>
+<li><code>WEATHER_CODES</code> turns Open-Meteo's numeric weather codes into words the model can use.</li>
+<li>The result is a compact JSON summary, so the model gets only the data it needs.</li>
+</ul>
+
+<h2 id="step-rag">Step 8 – RAG: documents in, cited answers out</h2>
+<p><strong>Goal:</strong> upload a document, store it in Chroma page by page, and search it with ready-made citations.</p>
+{{py backend/app/documents.py from=^ to=DocumentError}}
+<p>The module docstring sums up the whole RAG pipeline. <code>DocumentError</code> is for problems the user can fix (wrong file type, empty file); the API turns it into a clear error message.</p>
+{{py backend/app/documents.py from=collection to=ingest}}
+<p><code>ingest</code> is the "documents in" half of RAG:</p>
+<ol>
+<li><strong>Check</strong> the file type and size.</li>
+<li><strong>Extract</strong> text page by page (PDF), or read the whole text file as "page 0".</li>
+<li><strong>Split</strong> into chunks with <code>RecursiveCharacterTextSplitter</code>: about 800 characters each, overlapping by 120 so that a sentence cut at a boundary still appears whole in one chunk. 800 characters fits what the small embedding model can read at once.</li>
+<li><strong>Replace</strong> any older upload with the same name, so re-uploading never creates duplicates.</li>
+<li><strong>Store</strong> the chunks in Chroma in batches, each with <em>metadata</em>: the document id, file name, page and chunk number. The page number is what makes citations possible.</li>
+<li><strong>Record</strong> the document in SQLite so the app can list it.</li>
+</ol>
+{{py backend/app/documents.py from=search to=$}}
+<ul>
+<li><code>search</code> is the "answers out" half. Each result carries a ready-made citation label, <code>cite_as</code>, such as <code>warranty.pdf, p. 2</code>, so the model can copy it instead of inventing one.</li>
+<li>Results below <code>min_relevance</code> (0.2) are dropped. This value was measured: real matches scored 0.25–0.78, unrelated chunks 0.02–0.17. The best result is always kept so the agent never gets nothing back.</li>
+<li><code>delete</code> removes every chunk with that document id (<code>where={"doc_id": ...}</code>) and then the SQLite record.</li>
+</ul>
+<p>Now the tools that give the agent access to documents:</p>
+{{file backend/app/tools/documents.py}}
+<p>The docstring of <code>search_documents</code> tells the model exactly how to cite: "cite every fact inline exactly like [cite_as]".</p>
+
+<h2 id="step-register">Step 9 – Register all the tools</h2>
+<p><strong>Goal:</strong> one list with every tool, which the agent receives.</p>
+{{file backend/app/tools/__init__.py}}
+<p>To add a new skill to the assistant later, write a new <code>@tool</code> function and add it to <code>ALL_TOOLS</code>. That's all.</p>
+
+<h2 id="step-hitl">Step 10 – Human in the loop: ask before deleting</h2>
+<p><strong>Goal:</strong> the agent must not delete anything until the user clicks <b>Delete</b>.</p>
+<p>LangChain's <strong><code>HumanInTheLoopMiddleware</code></strong> does this for you. When the model asks to call a protected tool, the middleware triggers a LangGraph <strong>interrupt</strong>: the run stops <em>before</em> the tool executes, and the checkpointer saves the paused state. Later, you resume the run with the user's decision (approve or reject).</p>
+{{file backend/app/confirmations.py}}
+<ul>
+<li><code>CONFIRM_TOOLS</code> maps each protected tool to a function that writes a human-friendly description, such as <em>Delete the task "Pay electricity bill" (due 2026-11-28)</em>, by looking up the real item. The user sees what will happen, not an id number.</li>
+<li><code>allowed_decisions: ["approve", "reject"]</code>: the user can only say yes or no (the middleware also supports editing the call, which this app doesn't need).</li>
+</ul>
+
+<h2 id="step-agent">Step 11 – The agent: LangChain + LangGraph</h2>
+<p><strong>Goal:</strong> connect the LLM, the tools, the middleware and the memory into one agent. This is the heart of the app.</p>
+{{py backend/app/agent.py from=^ to=SYSTEM_PROMPT}}
+<p>The <strong>system prompt</strong> is the agent's standing instructions. The <code>{now}</code>, <code>{week}</code> and similar placeholders are filled in on every call. The rules tell the model when to use which tool, how to cite documents, and not to ask "are you sure?" in text (the confirmation card does that).</p>
+{{py backend/app/agent.py from=personal_prompt to=week_calendar}}
+<ul>
+<li><code>@dynamic_prompt</code> is LangChain <strong>middleware</strong>: it rebuilds the system prompt before <em>every</em> model call, so the date is always current.</li>
+<li><code>week_calendar</code> writes out the next 7 days with their weekday names. LLMs often get weekday arithmetic wrong (in testing, the model once thought "Monday" was tomorrow), so the prompt gives them the answer instead of asking them to calculate.</li>
+<li><code>documents_section</code> lists the uploaded files. Without it, the model didn't know a rental agreement existed and answered from general knowledge instead of searching.</li>
+</ul>
+{{py backend/app/agent.py from=tool_errors_to_messages to=$}}
+<ul>
+<li><code>@wrap_tool_call</code> middleware wraps every tool call. If a tool raises an error, it returns the error as a <code>ToolMessage</code> instead of crashing, so the model can read it and recover.</li>
+<li><strong><code>create_agent(model, tools, middleware, checkpointer)</code></strong> builds the LangGraph agent graph: a <em>model</em> node, a <em>tools</em> node, and the loop between them. The middleware hooks into that loop.</li>
+<li><code>ChatGroq(...)</code> is the LLM. <code>temperature=0</code> makes answers more consistent.</li>
+<li><code>SqliteSaver</code> is the <strong>checkpointer</strong>: it saves the conversation state after every step under a <code>thread_id</code>. Send another message with the same <code>thread_id</code> and the agent remembers the conversation, even after a restart. It also stores paused runs for Step 10.</li>
+<li><code>build_agent</code> is separate from <code>get_agent</code> so the tests (Step 21) can plug in a fake model.</li>
+</ul>
+
+<h2 id="step-voice">Step 12 – Voice input with Groq Whisper</h2>
+<p><strong>Goal:</strong> turn a short recording from the browser into text.</p>
+{{file backend/app/transcription.py}}
+<ul>
+<li><code>client().audio.transcriptions.create(...)</code> sends the audio to Groq's <strong>Whisper</strong> speech-to-text model.</li>
+<li>The file name is passed along (<code>file=(filename, audio)</code>), because its extension (<code>.webm</code>, <code>.mp4</code>...) tells Whisper the audio format.</li>
+<li>The <code>prompt</code> gives Whisper hints about the words this app expects, which improves spelling.</li>
+<li>Tiny recordings (under 1,000 bytes) are rejected before calling the API: they contain no speech.</li>
+</ul>
+
+<h2 id="step-api">Step 13 – The API: FastAPI with streaming</h2>
+<p><strong>Goal:</strong> expose everything over HTTP, including a streaming chat endpoint. <code>main.py</code> is the largest backend file, so it comes in seven parts. Paste them one after another into <code>backend/app/main.py</code>.</p>
+
+<h3>Part 1: imports and the app</h3>
+{{py backend/app/main.py from=^ to=app}}
+<ul>
+<li><code>lifespan</code> runs once at startup and creates the SQLite tables.</li>
+<li><code>CORSMiddleware</code> lets the Vite development server (port 5173) call the API. In Docker, nginx serves everything from one address, so CORS isn't needed there.</li>
+</ul>
+
+<h3>Part 2: request and response shapes</h3>
+{{py backend/app/main.py from=ChatRequest to=ResumeRequest}}
+<p>These <strong>Pydantic models</strong> describe the JSON the API accepts and returns. FastAPI checks every request against them automatically (for example, a message must be 1 to 4,000 characters) and uses them to generate the interactive docs page.</p>
+
+<h3>Part 3: health check and simple chat</h3>
+{{py backend/app/main.py from=health to=chat}}
+<ul>
+<li><code>/api/health</code> is a quick "is it running?" endpoint.</li>
+<li><code>/api/chat</code> runs the agent and returns the whole answer at once. <code>agent.invoke(...)</code> runs the full loop. The <code>thread_id</code> in the config tells the checkpointer which conversation this is.</li>
+<li>Afterwards it collects which tools were called and what they returned (<code>steps</code>), so the UI can show them.</li>
+</ul>
+
+<h3>Part 4: streaming chat and resuming after a confirmation</h3>
+{{py backend/app/main.py from=chat_stream to=chat_resume}}
+<ul>
+<li><code>/api/chat/stream</code> returns a <code>StreamingResponse</code> of Server-Sent Events. Its docstring lists every event type the browser can receive.</li>
+<li><code>/api/chat/resume</code> answers a paused confirmation. <code>Command(resume={"decisions": [...]})</code> is how you resume a LangGraph interrupt: approve runs the tool; reject tells the model the user cancelled.</li>
+</ul>
+
+<h3>Part 5: the streaming engine and confirmation helpers</h3>
+{{py backend/app/main.py from=_stream_run to=_sse_response}}
+<ul>
+<li><code>agent.stream(..., stream_mode=["messages", "updates"])</code> asks LangGraph for two kinds of progress at once: <code>"messages"</code> gives each small piece of text (token) the LLM writes, and <code>"updates"</code> gives each finished step (a tool call, a tool result, a pause).</li>
+<li>Text the model writes <em>before</em> a tool call is a preamble ("Let me check..."), so <code>reply</code> is reset when a tool starts. The final reply is the text after the last tool.</li>
+<li><code>_cancel_pending_confirmation</code>: if the user ignores a confirmation and sends a new message, the paused tool call is closed with a "not done" result using <code>agent.update_state(...)</code>, with no extra model call. (Resuming with a rejection instead made the model try the delete again in testing.)</li>
+<li><code>X-Accel-Buffering: no</code> tells nginx to pass each event through immediately instead of collecting them.</li>
+</ul>
+
+<h3>Part 6: tasks, notes, documents and voice endpoints</h3>
+{{py backend/app/main.py from=get_tasks to=remove_document}}
+<p>Simple endpoints for the sidebar, file uploads (<code>UploadFile</code>) and voice transcription. Each reads at most one byte more than the size limit, which is enough to detect a file that's too big without reading all of it.</p>
+
+<h3>Part 7: turning agent progress into events</h3>
+{{py backend/app/main.py from=_token_text to=$}}
+<ul>
+<li><code>_tool_events</code> translates LangGraph's updates into the app's events: an <code>AIMessage</code> with <code>tool_calls</code> becomes <code>tool_start</code>, a <code>ToolMessage</code> becomes <code>tool_end</code>, and an <code>__interrupt__</code> becomes <code>confirm</code>.</li>
+<li><code>_sources</code> extracts the document passages from a <code>search_documents</code> result, so the UI can show a "Sources" list under the answer.</li>
+<li><code>_sse</code> formats one event in the SSE format: <code>data: {json}</code> followed by a blank line.</li>
+</ul>
+
+<h2 id="checkpoint-backend">Checkpoint – Run the backend</h2>
+<p>The backend is complete. Build and start it (Chroma is already running):</p>
+{{cmd bash}}
+docker compose up -d --build chroma backend
+docker compose logs backend --tail 20
+{{/cmd}}
+<p>The first build downloads libraries and takes a few minutes. When the logs show <code>Uvicorn running on http://0.0.0.0:8000</code>, open the interactive API docs at <a href="http://localhost:8001/docs">http://localhost:8001/docs</a>.</p>
+<div class="callout check"><strong class="label">Checkpoint: talk to your agent</strong>
+<ol>
+<li>On the docs page, open <b>GET /api/health</b> → <b>Try it out</b> → <b>Execute</b>. You should get <code>{"status": "ok", "model": "openai/gpt-oss-120b"}</code>.</li>
+<li>Open <b>POST /api/chat</b> → <b>Try it out</b>, set the body to <code>{"message": "Add buy milk to my tasks for tomorrow", "thread_id": "test"}</code> → <b>Execute</b>. The response includes a <code>reply</code> and a <code>steps</code> list showing that <code>add_task</code> ran.</li>
+<li>Open <b>GET /api/tasks</b> and execute it: your task is there, with tomorrow's date.</li>
+</ol>
+<p>Your agent works: it understood the request, chose a tool, called it with the right date, and answered.</p></div>
+<div class="callout warn"><strong class="label">Got an error?</strong><p><code>GROQ_API_KEY is not set</code>: check your <code>.env</code> file, then run <code>docker compose up -d backend</code> again. <code>model_not_found</code>: your Groq account can't use that model; see <a href="#troubleshooting">Troubleshooting</a>.</p></div>
+
+<h2 id="step-frontend-setup">Step 14 – Frontend setup: React, Vite and TypeScript</h2>
+<p><strong>Goal:</strong> the configuration files for the web interface.</p>
+<ul>
+<li><strong>React</strong> builds the interface from components (functions that return HTML-like JSX).</li>
+<li><strong>TypeScript</strong> is JavaScript with types, which catches mistakes before you run the code.</li>
+<li><strong>Vite</strong> is the build tool: a fast development server, and it bundles the app into plain HTML, CSS and JavaScript files for production.</li>
+</ul>
+<p>These files are normally generated by <code>npm create vite@latest frontend -- --template react-ts</code>. They're all shown here, so you can simply create them.</p>
+{{file frontend/package.json}}
+<p>The project's dependencies. <code>react-markdown</code> and <code>remark-gfm</code> display the AI's Markdown answers (bold text, lists, tables); <code>oxlint</code> checks the code; the <code>scripts</code> are the commands you can run with <code>npm run ...</code>.</p>
+{{file frontend/tsconfig.json}}
+{{file frontend/tsconfig.app.json}}
+{{file frontend/tsconfig.node.json}}
+<p>TypeScript settings: one file for the app code (<code>src/</code>, which runs in the browser) and one for <code>vite.config.ts</code> (which runs in Node.js). <code>"strict": true</code> turns on the most helpful checks.</p>
+{{file frontend/.oxlintrc.json}}
+{{file frontend/.gitignore}}
+{{file frontend/vite.config.ts}}
+<p>The <code>proxy</code> setting matters for development: when you run <code>npm run dev</code>, requests to <code>/api/...</code> are forwarded to the backend on port 8001, so the frontend can always use relative URLs like <code>/api/chat</code>.</p>
+{{file frontend/index.html}}
+<p>The single HTML page. React fills in <code>&lt;div id="root"&gt;</code>. It references <code>/favicon.svg</code>, the browser-tab icon: put any SVG icon in <code>frontend/public/favicon.svg</code>, or download <a href="https://github.com/arupbiswas-tech/daily-life-assistant/blob/main/frontend/public/favicon.svg">the one from the repository</a>. It's optional; without it you just get no tab icon.</p>
+{{file frontend/src/main.tsx}}
+<p>The JavaScript entry point: it renders the <code>App</code> component into the page. <code>StrictMode</code> enables extra warnings during development.</p>
+<p>Now generate <code>package-lock.json</code>, which pins exact package versions (the frontend's equivalent of <code>uv.lock</code>). Again, Docker runs Node.js for you:</p>
+{{cmd bash}}
+docker run --rm -v "${PWD}/frontend:/app" -w /app node:22-alpine npm install
+{{/cmd}}
+<p>This creates <code>frontend/package-lock.json</code> and a <code>node_modules</code> folder (which Git and Docker ignore).</p>
+
+<h2 id="step-api-client">Step 15 – The API client</h2>
+<p><strong>Goal:</strong> all communication with the backend in one typed file.</p>
+{{file frontend/src/api.ts}}
+<ul>
+<li>The <code>interface</code> and <code>type</code> declarations describe the backend's JSON, so TypeScript can check your code. <code>StreamEvent</code> lists every event the stream can send; TypeScript then knows, for example, that a <code>tool_end</code> event has a <code>result</code>.</li>
+<li><code>streamEvents</code> reads Server-Sent Events. The browser's built-in <code>EventSource</code> only supports GET requests, but we need to POST a message, so this reads the response body with <code>fetch</code> and splits it into events at each blank line (<code>\n\n</code>). A partial event stays in <code>buffer</code> until the rest arrives.</li>
+<li>File uploads use <code>FormData</code>. Don't set a <code>Content-Type</code> header yourself: the browser adds the correct one.</li>
+</ul>
+
+<h2 id="step-components">Step 16 – Reusable components and the voice hook</h2>
+<p><strong>Goal:</strong> the smaller pieces of the interface.</p>
+<h3>Sources under a document answer</h3>
+{{file frontend/src/components/Sources.tsx}}
+<p>Shows only the passages the answer actually cites. Models don't always copy a citation exactly: in testing, gpt-oss used non-breaking hyphens (<code>‑</code>) and extra spaces. So <code>loose()</code> simplifies both texts (Unicode normalization, dashes, spaces, lower case) before comparing them.</p>
+<h3>The confirmation card</h3>
+{{file frontend/src/components/ConfirmCard.tsx}}
+<p>Shows what the agent wants to delete, with <b>Delete</b> and <b>Cancel</b> buttons while the decision is pending, and the outcome afterwards.</p>
+<h3>The documents panel</h3>
+{{file frontend/src/components/DocumentsPanel.tsx}}
+<p>The upload button opens a hidden <code>&lt;input type="file"&gt;</code>. Resetting <code>e.target.value</code> after a choice lets you upload the same file again.</p>
+<h3>The voice input hook</h3>
+{{file frontend/src/useVoiceInput.ts}}
+<ul>
+<li>A <strong>hook</strong> is a reusable piece of React logic. This one records audio with the browser's <code>MediaRecorder</code>, then sends it to <code>/api/transcribe</code>.</li>
+<li><code>navigator.mediaDevices.getUserMedia({ audio: true })</code> asks for microphone permission. Browsers only allow this on <code>localhost</code> or HTTPS pages.</li>
+<li>Browsers record in different formats (Chrome and Firefox: WebM or Ogg; Safari: MP4), so <code>FORMATS</code> picks the first one the browser supports and sends the matching file extension.</li>
+<li>Recording stops automatically after 2 minutes, and the microphone is always released afterwards (<code>stopTracks</code>).</li>
+</ul>
+
+<h2 id="step-app">Step 17 – The main App component</h2>
+<p><strong>Goal:</strong> the chat screen that ties everything together. <code>App.tsx</code> is the largest frontend file; add its nine parts to <code>frontend/src/App.tsx</code> in order.</p>
+<h3>Part 1: imports and the microphone icon</h3>
+{{lines frontend/src/App.tsx 1-32}}
+<h3>Part 2: the message type and constants</h3>
+{{lines frontend/src/App.tsx 33-58}}
+<p>A <code>Message</code> in the chat can carry tool steps, document sources and a confirmation. The <code>THREAD_KEY</code> stores the conversation id in the browser's <code>localStorage</code>, so a page reload continues the same conversation.</p>
+<h3>Part 3: the component's state</h3>
+{{lines frontend/src/App.tsx 59-79}}
+<p><code>useState</code> holds values that, when changed, re-draw the screen: the messages, the input text, the sidebar lists, and whether a reply is in progress (<code>busy</code>). <code>useRef</code> holds values that don't trigger a redraw, like the text box element or the controller used to stop a stream.</p>
+<h3>Part 4: sidebar data, uploads and drag & drop</h3>
+{{lines frontend/src/App.tsx 80-127}}
+<p><code>useEffect</code> runs code after the screen is drawn: here it loads the sidebar once, and scrolls to the newest message whenever the messages change.</p>
+<h3>Part 5: reacting to stream events</h3>
+{{lines frontend/src/App.tsx 128-176}}
+<p><code>handleEvent</code> updates the reply that is currently being written (always the last message): adding text for each <code>token</code>, adding a running step for <code>tool_start</code>, marking it done for <code>tool_end</code>, showing the confirmation card for <code>confirm</code>, and so on. It's the frontend partner of the backend's <code>_stream_run</code>.</p>
+<h3>Part 6: sending, confirming and stopping</h3>
+{{lines frontend/src/App.tsx 177-265}}
+<ul>
+<li><code>send</code> adds your message and an empty assistant message to the chat, then streams the reply into it.</li>
+<li><code>decide</code> sends your <b>Delete</b>/<b>Cancel</b> decision to <code>/api/chat/resume</code>, and the rest of the run streams into the same reply.</li>
+<li><code>runStream</code> is shared by both: it sets <code>busy</code>, lets the <b>Stop</b> button cancel the request (<code>AbortController</code>), and handles errors.</li>
+</ul>
+<h3>Part 7: the chat area</h3>
+{{lines frontend/src/App.tsx 266-359}}
+<p>JSX describes what to show. While a reply streams, the tools appear as a live list with spinners; afterwards they collapse into a "Used N tools" summary you can expand. Assistant replies are rendered as Markdown.</p>
+<h3>Part 8: the message box with the mic button</h3>
+{{lines frontend/src/App.tsx 360-413}}
+<p>The mic button changes with the voice state: microphone icon → red stop button with a timer → spinner while transcribing. The <b>Send</b> button becomes <b>Stop</b> while the agent is working.</p>
+<h3>Part 9: the sidebar</h3>
+{{lines frontend/src/App.tsx 414-452}}
+
+<h2 id="step-styles">Step 18 – Styling</h2>
+<p><strong>Goal:</strong> the look of the app, including a dark theme that follows your system setting.</p>
+{{file frontend/src/index.css}}
+<ul>
+<li>The colors are <em>CSS variables</em> (<code>--accent</code>, <code>--bg</code>...) defined once in <code>:root</code>. The <code>@media (prefers-color-scheme: dark)</code> block swaps them for dark mode.</li>
+<li><code>.layout</code> is a two-column grid: the chat, and a 320&nbsp;px sidebar. On screens narrower than 800&nbsp;px the sidebar moves below the chat.</li>
+<li>Animations (spinner, blinking cursor, pulsing mic) are switched off for people who set "reduce motion" in their system settings.</li>
+</ul>
+
+<h2 id="step-nginx">Step 19 – Serving the frontend with nginx</h2>
+<p><strong>Goal:</strong> package the frontend as a container.</p>
+{{file frontend/nginx.conf}}
+<ul>
+<li><strong>nginx</strong> is a fast web server. It serves the built React files and forwards every <code>/api/</code> request to the backend container (<code>proxy_pass http://backend:8000</code>). The browser only ever talks to one address, so there are no cross-origin (CORS) problems.</li>
+<li>The streaming route turns off <code>proxy_buffering</code>, so each event reaches the browser immediately.</li>
+<li><code>client_max_body_size 12m</code> allows document uploads (nginx's default limit is only 1&nbsp;MB).</li>
+<li><code>try_files ... /index.html</code> is the usual setting for single-page apps.</li>
+</ul>
+{{file frontend/Dockerfile}}
+<p>A <strong>multi-stage build</strong>: the first stage uses Node.js to run <code>npm ci</code> (install exactly what's in <code>package-lock.json</code>) and <code>npm run build</code>. The second stage copies only the finished files into a small nginx image, so the final image doesn't contain Node.js or <code>node_modules</code>.</p>
+{{file frontend/.dockerignore}}
+
+<h2 id="step-launch">Step 20 – Launch the whole app</h2>
+<p>Every file is in place. Build and start all three containers:</p>
+{{cmd bash}}
+docker compose up -d --build
+docker compose ps
+{{/cmd}}
+<p>All three services (<code>chroma</code>, <code>backend</code>, <code>frontend</code>) should be <code>running</code>. Open <a href="http://localhost:3000"><strong>http://localhost:3000</strong></a>.</p>
+<div class="callout check"><strong class="label">Checkpoint: try every feature</strong>
+<ol>
+<li><strong>Tool calling:</strong> type <em>"Add 'pay electricity bill' to my tasks for Friday"</em>. Watch the <code>add_task</code> tool run and the task appear in the sidebar.</li>
+<li><strong>Several tools at once:</strong> <em>"What's on my list, and will it rain tomorrow?"</em></li>
+<li><strong>Semantic memory:</strong> <em>"Remember: my bike lock code is 4321"</em>, then click <b>New chat</b> and ask <em>"What's the code for my bicycle lock?"</em>. Different words, same meaning: it finds the note.</li>
+<li><strong>RAG:</strong> click <b>+ Upload</b> and choose a PDF (or download the sample <a href="https://github.com/arupbiswas-tech/daily-life-assistant/tree/main/docs/sample-documents">warranty and rental agreement</a>). Ask <em>"How much notice do I need to give to move out of my flat?"</em>. The answer cites the page, and the <b>Sources</b> list shows the exact passage.</li>
+<li><strong>Human in the loop:</strong> <em>"Delete the electricity bill task"</em>. A confirmation card appears; try both <b>Cancel</b> and <b>Delete</b>.</li>
+<li><strong>Voice:</strong> click the microphone, allow access, say <em>"Add call the bank to my tasks for Monday"</em>, click ■, check the text and press <kbd>Enter</kbd>.</li>
+</ol>
+</div>
+<p>Useful commands:</p>
+{{cmd bash}}
+docker compose logs -f backend      # watch the backend log (Ctrl+C to stop watching)
+docker compose up -d --build backend  # rebuild after changing backend code
+docker compose down                 # stop everything (your data is kept in volumes)
+docker compose down -v              # stop and DELETE all data
+{{/cmd}}
+<div class="callout tip"><strong class="label">Faster frontend development</strong><p>While changing the interface, run <code>npm run dev</code> in the <code>frontend</code> folder (needs Node.js installed) and open <a href="http://localhost:5173">http://localhost:5173</a>: changes appear instantly, and <code>/api</code> calls go to the backend container through the Vite proxy.</p></div>
+
+<h2 id="step-tests">Step 21 – Automated tests</h2>
+<p><strong>Goal:</strong> check the whole agent automatically, without paying for API calls.</p>
+<p>The tests run the <em>real</em> agent graph, tools, SQLite and Chroma, but replace Groq with a <strong>fake LLM</strong> that replies from a fixed script. The results are the same every time, cost nothing, and don't need an API key. This one file holds all 26 tests, in seven parts.</p>
+<h3>Part 1: test setup and a PDF made in code</h3>
+{{py backend/tests/test_agent.py from=^ to=WARRANTY_PDF}}
+<p>Environment variables are set <em>before</em> the app is imported, so the tests use a temporary data folder and separate Chroma collections. <code>make_pdf</code> writes a tiny valid PDF by hand, so the tests don't need a PDF file in the repository.</p>
+<h3>Part 2: the fake LLM, its script and the test client</h3>
+{{py backend/tests/test_agent.py from=ScriptedModel to=chat}}
+<ul>
+<li><code>ScriptedModel</code> returns the next message from <code>SCRIPT</code> each time the agent calls it. It can also <em>stream</em>, word by word and with tool calls, like a real provider (LangChain's built-in fake model can't stream tool calls).</li>
+<li><code>SCRIPT</code> is the conversation the tests walk through, turn by turn.</li>
+<li>The <code>client</code> fixture swaps in the fake agent and starts the FastAPI app in-process with <code>TestClient</code>; afterwards it deletes the test collections.</li>
+</ul>
+<h3>Part 3: tasks, notes and tool errors</h3>
+{{py backend/tests/test_agent.py from=test_add_task to=test_empty_tool_result_is_a_string}}
+<h3>Part 4: streaming</h3>
+{{py backend/tests/test_agent.py from=stream_events to=test_stream_sends_tools_then_tokens_then_done}}
+<h3>Part 5: documents (RAG)</h3>
+{{py backend/tests/test_agent.py from=upload to=test_delete_document_removes_its_chunks}}
+<h3>Part 6: confirmations</h3>
+{{py backend/tests/test_agent.py from=resume_events to=test_note_confirmation_shows_the_note_text}}
+<h3>Part 7: voice, memory and dates</h3>
+{{py backend/tests/test_agent.py from=FakeWhisper to=$}}
+<p>Run the tests. They need Chroma running, and the test folder is mounted into the backend container:</p>
+{{cmd bash}}
+docker compose up -d chroma
+docker compose run --rm -v ./backend/tests:/app/tests backend uv run --no-sync --with pytest pytest -q
+{{/cmd}}
+<p>You should see <code>26 passed</code>.</p>
+
+<h2 id="step-ci">Step 22 – Continuous integration on GitHub</h2>
+<p><strong>Goal:</strong> run the checks automatically every time you push code to GitHub.</p>
+{{file .github/workflows/ci.yml}}
+<ul>
+<li><strong>GitHub Actions</strong> reads files in <code>.github/workflows/</code>. This workflow runs on every push to <code>main</code> and on every pull request.</li>
+<li>The <strong>backend</strong> job starts a real Chroma container as a <em>service</em>, installs exactly what's in <code>uv.lock</code>, checks the code with ruff, and runs the tests.</li>
+<li>The <strong>frontend</strong> job lints, type-checks and builds the React app.</li>
+<li>The <strong>docker</strong> job runs only if both pass, and checks that all images build.</li>
+</ul>
+<p>To use it, create a repository on GitHub and push your project:</p>
+{{cmd bash}}
+git init -b main
+git add .
+git commit -m "Daily Life Assistant"
+git remote add origin https://github.com/YOUR-USERNAME/daily-life-assistant.git
+git push -u origin main
+{{/cmd}}
+<p>Open the <b>Actions</b> tab of your repository to watch the checks run. Before committing, run <code>git status</code> and make sure <code>.env</code> is <em>not</em> listed.</p>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table>
+<tr><th>Problem</th><th>Fix</th></tr>
+<tr><td><code>Bind for 0.0.0.0:3000 failed: port is already allocated</code></td><td>Another program uses that port. Set <code>FRONTEND_PORT=3001</code> (or <code>BACKEND_PORT</code>) in <code>.env</code> and run <code>docker compose up -d</code> again.</td></tr>
+<tr><td><code>GROQ_API_KEY is not set</code></td><td>Put your key in <code>.env</code> (not <code>.env.example</code>), then <code>docker compose up -d backend</code>.</td></tr>
+<tr><td><code>model_not_found</code> from Groq</td><td>Your account can't use that model. List the models your key can use: <code>curl.exe -H "Authorization: Bearer YOUR_KEY" https://api.groq.com/openai/v1/models</code> (on macOS/Linux use <code>curl</code>), then set one with tool support, such as <code>openai/gpt-oss-20b</code>, as <code>GROQ_MODEL</code>.</td></tr>
+<tr><td><code>uv sync --locked</code> fails during the backend build</td><td><code>uv.lock</code> doesn't match <code>pyproject.toml</code>. Run the <code>uv lock</code> command from Step 2 again.</td></tr>
+<tr><td><code>npm ci</code> fails during the frontend build</td><td><code>package-lock.json</code> is missing or out of date. Run the <code>npm install</code> command from Step 14 again.</td></tr>
+<tr><td>The first note or upload is slow</td><td>Normal: the embedding model (~80&nbsp;MB) downloads once, then it's cached.</td></tr>
+<tr><td>The mic button does nothing, or says access is blocked</td><td>Allow microphone access in the browser's address bar. Voice only works on <code>localhost</code> or HTTPS.</td></tr>
+<tr><td>Docker volume paths fail on Windows</td><td>Use PowerShell, not Git Bash, for the <code>docker run -v "${PWD}/..."</code> commands.</td></tr>
+<tr><td>Something else</td><td>Read the logs: <code>docker compose logs backend --tail 50</code>. Compare your file with the same file on <a href="https://github.com/arupbiswas-tech/daily-life-assistant">GitHub</a>.</td></tr>
+</table>
+
+<h2 id="next-steps">What you learned, and where to go next</h2>
+<p>You built a complete AI application:</p>
+<ul>
+<li><strong>LangChain</strong> tools, middleware and <code>create_agent</code>, and a <strong>LangGraph</strong> agent with memory (checkpointer), streaming and interrupts</li>
+<li><strong>RAG</strong> with <strong>Chroma</strong>: extraction, chunking, local embeddings, semantic search and citations</li>
+<li>A streaming <strong>FastAPI</strong> backend and a <strong>React + TypeScript</strong> frontend</li>
+<li>Voice input with <strong>Groq Whisper</strong></li>
+<li><strong>Docker</strong> images, <strong>Docker Compose</strong>, tests with a fake LLM, and <strong>CI</strong> on GitHub</li>
+</ul>
+<p>Ideas to try next:</p>
+<ul>
+<li><strong>Add a tool:</strong> an expense tracker (<code>log_expense</code>, <code>spending_summary</code>) is a good first exercise: a table in <code>db.py</code>, tools in <code>tools/</code>, and one line in <code>ALL_TOOLS</code>.</li>
+<li><strong>A morning briefing</strong> that combines today's tasks, the weather and the news.</li>
+<li><strong>OCR</strong> so scanned PDFs can be read.</li>
+<li><strong>Tracing</strong> with LangSmith or Langfuse to see every step the agent takes.</li>
+<li><strong>Multiple users</strong>, so the app can be shared safely. Right now everyone who can open it sees the same data, so don't put it on the public internet as it is.</li>
+</ul>
+
+<footer>
+<p>Daily Life Assistant tutorial · by <a href="https://www.linkedin.com/in/arup-biswas-ai-engineer/">Arup Biswas</a> · source code: <a href="https://github.com/arupbiswas-tech/daily-life-assistant">github.com/arupbiswas-tech/daily-life-assistant</a> · MIT License</p>
+<p>This page is generated from the project's real source files by <code>docs/tutorial/build.py</code>, so every code block matches the tested code.</p>
+</footer>
+</main>
+</div>
+<script>
+// Copy buttons
+document.querySelectorAll('figure.code button.copy').forEach((button) => {
+  button.addEventListener('click', async () => {
+    const code = button.closest('figure').querySelector('pre').innerText
+    try {
+      await navigator.clipboard.writeText(code)
+      button.textContent = 'Copied ✓'
+    } catch {
+      button.textContent = 'Select & copy'
+    }
+    setTimeout(() => (button.textContent = 'Copy'), 1600)
+  })
+})
+// Reading progress bar
+const bar = document.getElementById('progress')
+addEventListener('scroll', () => {
+  const max = document.documentElement.scrollHeight - innerHeight
+  bar.style.width = `${max > 0 ? (scrollY / max) * 100 : 0}%`
+}, { passive: true })
+// Highlight the current step in the table of contents
+const links = new Map([...document.querySelectorAll('nav.toc a')].map((a) => [a.hash.slice(1), a]))
+const observer = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue
+    links.forEach((a) => a.classList.remove('active'))
+    const link = links.get(entry.target.id)
+    if (link) {
+      link.classList.add('active')
+      link.scrollIntoView({ block: 'nearest' })
+    }
+  }
+}, { rootMargin: '0px 0px -70% 0px' })
+document.querySelectorAll('main h2[id]').forEach((h) => observer.observe(h))
+</script>
+</body>
+</html>
